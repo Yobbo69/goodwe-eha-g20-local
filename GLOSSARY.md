@@ -38,8 +38,8 @@ The ~2-second polling class for live values that automations and dashboards act 
 _Avoid_: real-time tier, live tier
 
 **Slow tier**:
-The ~10-second polling class for everything else (state of charge, work mode, PV strings, meter detail, BMS detail, config registers, diagnostic regions). Independently configurable from the fast tier; the mechanism tickets #4/#5 will fill.
+The ~10-second polling class for everything else (state of charge, work mode, PV strings, per-phase values, meter detail, BMS detail, config registers, diagnostic regions). Independently configurable from the fast tier. Amended 2026-12-21 (ticket #4): the telemetry groups (PV strings + MPPT powers, per-phase V/I/freq/power, load powers, meter energy/power/V/I, BMS detail) are now filled in; config/status registers and diagnostic regions remain ticket #5.
 _Avoid_: background tier
 
 **Raw-only register**:
-A register whose value scale is unresolved (capacity, currents, load conventions); shipped as a raw integer entity until the scale is cross-checked against a trusted source.
+A register whose value scale is unresolved (capacity, currents, load conventions, rated power, BMS power); shipped as a raw integer entity — no guessed scaling — until the scale is cross-checked against a trusted source. The entity description must document the uncertainty (what was observed, what the official map claims, why they conflict). Ticket #4 raw-only set: 35001 rated power, 35169/35171 load powers, 37004/37005 BMS max currents, 37076 BMS rated capacity, 37080 BMS power.
