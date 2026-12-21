@@ -1,6 +1,6 @@
 {
   "name": "GoodWe EHA G20 Local",
-  "homeassistant": "2026.12",
+  "homeassistant": "2026.12.0",
   "render_readme": true,
   "country": ["AU"]
 }
