@@ -19,6 +19,7 @@ while unavailable. Each tier keeps its own failure budget.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -268,4 +269,24 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
 # "GoodWeEhaCoordinator". SOC now lives on the slow tier.
 GoodWeEhaCoordinator = GoodWeSlowCoordinator
 
-type GoodWeEhaConfigEntry = ConfigEntry[GoodWeTierCoordinator]
+
+@dataclass
+class GoodWeEhaRuntimeData:
+    """What the config entry carries at runtime: one client, two tiers.
+
+    Both tiers share ONE Modbus TCP client (a single connection to the
+    dongle; the client serializes reads with its lock).
+    """
+
+    client: GoodWeModbusClient
+    fast: GoodWeFastCoordinator
+    slow: GoodWeSlowCoordinator
+
+    async def async_shutdown(self) -> None:
+        """Stop both tiers and close the shared transport."""
+        await self.fast.async_shutdown()
+        await self.slow.async_shutdown()
+        await self.client.close()
+
+
+type GoodWeEhaConfigEntry = ConfigEntry[GoodWeEhaRuntimeData]
