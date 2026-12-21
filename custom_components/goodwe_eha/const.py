@@ -18,3 +18,15 @@ SLOW_SCAN_INTERVAL = 10
 CONF_HOST = "host"
 CONF_PORT = "port"
 CONF_UNIT_ID = "unit_id"
+
+# Battery state of charge (tracer bullet, ticket #1): decimal address 37007
+# served via FC03 holding registers as a plain integer percent.
+# Field-verified on the physical device 2026-12-21 (observed 49 %).
+SOC_ADDRESS = 37007
+
+# Fail-safe: after MAX_CONSECUTIVE_FAILURES consecutive read failures the
+# sensor goes unavailable and the client reconnects with backoff. Stale
+# values are never served as fresh.
+MAX_CONSECUTIVE_FAILURES = 3
+RECONNECT_BACKOFF_BASE_SECONDS = 5
+RECONNECT_BACKOFF_MAX_SECONDS = 60

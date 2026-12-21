@@ -1,0 +1,4 @@
+# Test-only dependencies (HA is provided by pytest-homeassistant-custom-component).
+# Nearest PHACC to the HA 2026.12 target pins homeassistant==2026.10.4.
+pytest-homeassistant-custom-component>=0.13.375
+pymodbus>=3.16.3
