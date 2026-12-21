@@ -82,16 +82,16 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     35133: 0x0000,  # T phase frequency 0
     35134: 0x0000,  # T phase power 0
     35135: 0x0000,
-    35169: 0x0000,  # backup load power 891 (PROMOTED x1 W 2026-12-22), high word
-    35170: 0x037B,  # backup load power 891, low word
+    35169: 0x0000,  # backup load power 891 W (2026-12-21 morning probe;
+    35170: 0x037B,  # PROMOTED x1 W 2026-12-22 on 1239/1051/1024 W evidence), high word
     35171: 0x0000,  # total load power RAW 137, high word
     35172: 0x0089,  # total load power RAW 137, low word
     36015: 0x0000,  # energy sell 0.0, high word (float32; ANOMALY:
     36016: 0x0000,  # observed 0.0 and NOT accumulating 2026-12-21)
     36017: 0x0000,  # energy buy 0.0, high word (float32; same anomaly)
     36018: 0x0000,
-    36019: 0x0000,  # meter power R 0 W, high word (int32)
-    36020: 0x0000,
+    36019: 0x0000,  # meter power R 0 W, high word (int32; no morning
+    36020: 0x0000,  # observation recorded for R power — placeholder 0)
     36021: 0x0000,  # meter power S 0 W
     36022: 0x0000,
     36023: 0x0000,  # meter power T 0 W
