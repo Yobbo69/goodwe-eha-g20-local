@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main, integration]
   pull_request:
 
 jobs:
@@ -14,7 +15,7 @@ jobs:
           python-version: "3.14"
       - name: Install test dependencies
         run: |
-          uv venv .venv
+          uv venv --clear .venv
           uv pip install --python .venv/bin/python -r requirements_test.txt
       - name: Run pytest
         run: .venv/bin/python run_tests.py -v
