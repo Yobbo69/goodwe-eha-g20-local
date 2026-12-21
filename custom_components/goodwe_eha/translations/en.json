@@ -9,13 +9,35 @@
           "port": "Modbus TCP port",
           "unit_id": "Modbus unit id"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure GoodWe EHA G20",
+        "description": "Update the dongle connection details without losing entity history.",
+        "data": {
+          "host": "Dongle IP address",
+          "port": "Modbus TCP port",
+          "unit_id": "Modbus unit id"
+        }
       }
     },
     "error": {
       "cannot_connect": "The dongle did not answer on Modbus TCP. Check the IP, that Modbus TCP is enabled on the dongle, and that you are on the right VLAN."
     },
     "abort": {
-      "already_configured": "This dongle is already configured."
+      "already_configured": "This dongle is already configured.",
+      "reconfigure_successful": "Reconfiguration was successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "GoodWe EHA G20 polling intervals",
+        "description": "Set independent poll intervals (in seconds) for the fast and slow tiers.",
+        "data": {
+          "fast_scan_interval": "Fast tier poll interval (seconds)",
+          "slow_scan_interval": "Slow tier poll interval (seconds)"
+        }
+      }
     }
   },
   "entity": {
@@ -24,208 +46,157 @@
         "name": "State of Charge"
       },
       "battery_power": {
-        "name": "Power",
-        "description": "Battery charge/discharge power. Negative = charging, positive = discharging. Fast tier (~2 s)."
+        "name": "Power"
       },
       "battery_current": {
-        "name": "Current",
-        "description": "Battery charge/discharge current. Negative = charging, positive = discharging. Fast tier (~2 s)."
+        "name": "Current"
       },
       "battery_mode": {
-        "name": "Mode",
-        "description": "Battery operating mode: none, standby, discharging or charging. Fast tier (~2 s)."
+        "name": "Mode"
       },
       "inverter_pv_power": {
-        "name": "PV Power",
-        "description": "Total photovoltaic power produced. Fast tier (~2 s)."
+        "name": "PV Power"
       },
       "inverter_power": {
-        "name": "Power",
-        "description": "Total inverter active power. Fast tier (~2 s)."
+        "name": "Power"
       },
       "inverter_work_mode": {
-        "name": "Work Mode",
-        "description": "Inverter work mode: wait, on-grid, off-grid, fault, flash (upgrade) or power-on self-check. Slow tier (~10 s)."
+        "name": "Work Mode"
       },
       "meter_grid_exchange": {
-        "name": "Grid Exchange",
-        "description": "Total on-grid AC power at the meter. SIGN CONVENTION PENDING CROSS-CHECK against the SEMS app (ticket #2): whether positive means import or export on this installation is not yet field-confirmed. Fast tier (~2 s)."
+        "name": "Grid Exchange"
       },
       "inverter_rated_power_raw": {
-        "name": "Rated Power (Raw)",
-        "description": "Inverter rated power (register 35001), RAW-ONLY. Observed raw 16384 — implausible as W; the official map prints no unit and the parallel-system mirror (10438) declares U32 W, so the sources contradict each other. Raw integer, no scaling applied; meaning unresolved pending a cross-check. Slow tier (~10 s)."
+        "name": "Rated Power (Raw)"
       },
       "inverter_pv1_voltage": {
-        "name": "PV1 Voltage",
-        "description": "PV string 1 voltage (register 35103, x0.1 V — scale verified against the official EMS map; observed 89.6 V on 2026-12-21). Slow tier (~10 s)."
+        "name": "PV1 Voltage"
       },
       "inverter_pv1_current": {
-        "name": "PV1 Current",
-        "description": "PV string 1 current (register 35104, x0.1 A — scale verified against the official EMS map; observed 4.3 A on 2026-12-21). Slow tier (~10 s)."
+        "name": "PV1 Current"
       },
       "inverter_mppt1_power": {
-        "name": "MPPT1 Power",
-        "description": "MPPT input 1 power (register 35105, uint32 W per the official EMS map; observed 400 W on 2026-12-21). Slow tier (~10 s)."
+        "name": "MPPT1 Power"
       },
       "inverter_pv2_voltage": {
-        "name": "PV2 Voltage",
-        "description": "PV string 2 voltage (register 35107, x0.1 V — scale verified against the official EMS map; observed 343.8 V on 2026-12-21). Slow tier (~10 s)."
+        "name": "PV2 Voltage"
       },
       "inverter_pv2_current": {
-        "name": "PV2 Current",
-        "description": "PV string 2 current (register 35108, x0.1 A — scale verified against the official EMS map; observed 4.7 A on 2026-12-21). Slow tier (~10 s)."
+        "name": "PV2 Current"
       },
       "inverter_mppt2_power": {
-        "name": "MPPT2 Power",
-        "description": "MPPT input 2 power (register 35109, uint32 W per the official EMS map; observed 1659 W on 2026-12-21). Slow tier (~10 s)."
+        "name": "MPPT2 Power"
       },
       "inverter_pv3_voltage": {
-        "name": "PV3 Voltage",
-        "description": "PV string 3 voltage (register 35111, x0.1 V — scale verified against the official EMS map; observed 0 V on 2026-12-21). Slow tier (~10 s)."
+        "name": "PV3 Voltage"
       },
       "inverter_pv3_current": {
-        "name": "PV3 Current",
-        "description": "PV string 3 current (register 35112, x0.1 A — scale verified against the official EMS map; observed 0 A on 2026-12-21). Slow tier (~10 s)."
+        "name": "PV3 Current"
       },
       "inverter_mppt3_power": {
-        "name": "MPPT3 Power",
-        "description": "MPPT input 3 power (register 35113, uint32 W per the official EMS map; observed 543 W on 2026-12-21). Slow tier (~10 s)."
+        "name": "MPPT3 Power"
       },
       "inverter_pv4_voltage": {
-        "name": "PV4 Voltage",
-        "description": "PV string 4 voltage (register 35115, x0.1 V — scale verified against the official EMS map; observed 0 V on 2026-12-21). Slow tier (~10 s)."
+        "name": "PV4 Voltage"
       },
       "inverter_pv4_current": {
-        "name": "PV4 Current",
-        "description": "PV string 4 current (register 35116, x0.1 A — scale verified against the official EMS map; observed 0 A on 2026-12-21). Slow tier (~10 s)."
+        "name": "PV4 Current"
       },
       "inverter_mppt4_power": {
-        "name": "MPPT4 Power",
-        "description": "MPPT input 4 power (register 35117, uint32 W per the official EMS map; observed 0 W on 2026-12-21). Slow tier (~10 s)."
+        "name": "MPPT4 Power"
       },
       "inverter_phase_r_voltage": {
-        "name": "Phase R Voltage",
-        "description": "Phase R inverter voltage (register 35121, x0.1 V — scale verified against the official EMS map; observed 242.5 V on R on 2026-12-21). This installation is single-phase: R carries the real values. Slow tier (~10 s)."
+        "name": "Phase R Voltage"
       },
       "inverter_phase_r_current": {
-        "name": "Phase R Current",
-        "description": "Phase R inverter current (register 35122, x0.1 A — scale verified against the official EMS map). This installation is single-phase: R carries the real values. Slow tier (~10 s)."
+        "name": "Phase R Current"
       },
       "inverter_phase_r_frequency": {
-        "name": "Phase R Frequency",
-        "description": "Phase R frequency (register 35123, x0.01 Hz — scale verified against the official EMS map; observed 49.97 Hz on R on 2026-12-21). This installation is single-phase: R carries the real values. Slow tier (~10 s)."
+        "name": "Phase R Frequency"
       },
       "inverter_phase_r_power": {
-        "name": "Phase R Power",
-        "description": "Phase R inverter active power (register 35124, int32 W per the official EMS map). This installation is single-phase: R carries the real values. Slow tier (~10 s)."
+        "name": "Phase R Power"
       },
       "inverter_phase_s_voltage": {
-        "name": "Phase S Voltage",
-        "description": "Phase S inverter voltage (register 35126, x0.1 V — scale verified against the official EMS map; observed 242.5 V on R on 2026-12-21). This installation is single-phase: phase S/T stays 0. Slow tier (~10 s)."
+        "name": "Phase S Voltage"
       },
       "inverter_phase_s_current": {
-        "name": "Phase S Current",
-        "description": "Phase S inverter current (register 35127, x0.1 A — scale verified against the official EMS map). This installation is single-phase: phase S/T stays 0. Slow tier (~10 s)."
+        "name": "Phase S Current"
       },
       "inverter_phase_s_frequency": {
-        "name": "Phase S Frequency",
-        "description": "Phase S frequency (register 35128, x0.01 Hz — scale verified against the official EMS map; observed 49.97 Hz on R on 2026-12-21). This installation is single-phase: phase S/T stays 0. Slow tier (~10 s)."
+        "name": "Phase S Frequency"
       },
       "inverter_phase_s_power": {
-        "name": "Phase S Power",
-        "description": "Phase S inverter active power (register 35129, int32 W per the official EMS map). This installation is single-phase: phase S/T stays 0. Slow tier (~10 s)."
+        "name": "Phase S Power"
       },
       "inverter_phase_t_voltage": {
-        "name": "Phase T Voltage",
-        "description": "Phase T inverter voltage (register 35131, x0.1 V — scale verified against the official EMS map; observed 242.5 V on R on 2026-12-21). This installation is single-phase: phase S/T stays 0. Slow tier (~10 s)."
+        "name": "Phase T Voltage"
       },
       "inverter_phase_t_current": {
-        "name": "Phase T Current",
-        "description": "Phase T inverter current (register 35132, x0.1 A — scale verified against the official EMS map). This installation is single-phase: phase S/T stays 0. Slow tier (~10 s)."
+        "name": "Phase T Current"
       },
       "inverter_phase_t_frequency": {
-        "name": "Phase T Frequency",
-        "description": "Phase T frequency (register 35133, x0.01 Hz — scale verified against the official EMS map; observed 49.97 Hz on R on 2026-12-21). This installation is single-phase: phase S/T stays 0. Slow tier (~10 s)."
+        "name": "Phase T Frequency"
       },
       "inverter_phase_t_power": {
-        "name": "Phase T Power",
-        "description": "Phase T inverter active power (register 35134, int32 W per the official EMS map). This installation is single-phase: phase S/T stays 0. Slow tier (~10 s)."
+        "name": "Phase T Power"
       },
       "inverter_load_backup_power_raw": {
-        "name": "Load Backup Power (Raw)",
-        "description": "Total back-up load power (register 35169), RAW-ONLY. The official map says int32 W, but the convention contradicts the observed power balance (implied house load ~1.9 kW vs raw 891 on 2026-12-21). Raw integer, no scaling; interpretation unconfirmed. Slow tier (~10 s)."
+        "name": "Load Backup Power (Raw)"
       },
       "inverter_load_total_power_raw": {
-        "name": "Load Total Power (Raw)",
-        "description": "Total load power (register 35171), RAW-ONLY. Same contradiction as the back-up load register: official int32 W vs observed raw 137 on 2026-12-21 against an implied ~1.9 kW house load. Raw integer, no scaling; unconfirmed. Slow tier (~10 s)."
+        "name": "Load Total Power (Raw)"
       },
       "meter_energy_sell": {
-        "name": "Energy Sell",
-        "description": "Total energy sold to grid (register 36015, float32 kWh per the official EMS map — kWh assumed for the unit, the map prints none). ANOMALY: observed 0.0 and NOT accumulating on 2026-12-21 — the decode follows the official type; watch whether this entity starts counting in the field. Slow tier (~10 s)."
+        "name": "Energy Sell"
       },
       "meter_energy_buy": {
-        "name": "Energy Buy",
-        "description": "Total energy bought from grid (register 36017, float32 kWh per the official EMS map — kWh assumed for the unit, the map prints none). ANOMALY: observed 0.0 and NOT accumulating on 2026-12-21 — the decode follows the official type; watch whether this entity starts counting in the field. Slow tier (~10 s)."
+        "name": "Energy Buy"
       },
       "meter_power_r": {
-        "name": "Power R",
-        "description": "Meter phase R active power (register 36019, int32 W per the official EMS map). Slow tier (~10 s)."
+        "name": "Power R"
       },
       "meter_power_s": {
-        "name": "Power S",
-        "description": "Meter phase S active power (register 36021, int32 W per the official EMS map). Slow tier (~10 s)."
+        "name": "Power S"
       },
       "meter_power_t": {
-        "name": "Power T",
-        "description": "Meter phase T active power (register 36023, int32 W per the official EMS map). Slow tier (~10 s)."
+        "name": "Power T"
       },
       "meter_power_total": {
-        "name": "Power Total",
-        "description": "Meter total active power (register 36025, int32 W per the official EMS map; observed 0–79 W on 2026-12-21). Slow tier (~10 s)."
+        "name": "Power Total"
       },
       "meter_voltage_r": {
-        "name": "Voltage R",
-        "description": "Meter phase R voltage (register 36052, x0.1 V — scale verified against field observation; observed 244.0 V on R on 2026-12-21). Slow tier (~10 s)."
+        "name": "Voltage R"
       },
       "meter_voltage_s": {
-        "name": "Voltage S",
-        "description": "Meter phase S voltage (register 36053, x0.1 V — scale verified against field observation; observed 244.0 V on R on 2026-12-21). Slow tier (~10 s)."
+        "name": "Voltage S"
       },
       "meter_voltage_t": {
-        "name": "Voltage T",
-        "description": "Meter phase T voltage (register 36054, x0.1 V — scale verified against field observation; observed 244.0 V on R on 2026-12-21). Slow tier (~10 s)."
+        "name": "Voltage T"
       },
       "meter_current_r": {
-        "name": "Current R",
-        "description": "Meter phase R current (register 36055, x0.1 A — scale verified against field observation; observed 1.1 A on R on 2026-12-21). Slow tier (~10 s)."
+        "name": "Current R"
       },
       "meter_current_s": {
-        "name": "Current S",
-        "description": "Meter phase S current (register 36056, x0.1 A — scale verified against field observation; observed 1.1 A on R on 2026-12-21). Slow tier (~10 s)."
+        "name": "Current S"
       },
       "meter_current_t": {
-        "name": "Current T",
-        "description": "Meter phase T current (register 36057, x0.1 A — scale verified against field observation; observed 1.1 A on R on 2026-12-21). Slow tier (~10 s)."
+        "name": "Current T"
       },
       "battery_state_of_health": {
-        "name": "State of Health",
-        "description": "Battery state of health (register 37008, plain percent; observed 100 on 2026-12-21). Slow tier (~10 s)."
+        "name": "State of Health"
       },
       "battery_bms_max_charge_current_raw": {
-        "name": "BMS Max Charge Current (Raw)",
-        "description": "BMS maximum charge current limit (register 37004), RAW-ONLY. The official map says U16 A, but the observed raw 471 is implausible as A; x0.1 would give 47.1 A — plausible but unconfirmed. Raw integer, no scaling. Slow tier (~10 s)."
+        "name": "BMS Max Charge Current (Raw)"
       },
       "battery_bms_max_discharge_current_raw": {
-        "name": "BMS Max Discharge Current (Raw)",
-        "description": "BMS maximum discharge current limit (register 37005), RAW-ONLY. Same ambiguity as the charge-current register: official U16 A vs observed raw 489 (x0.1 -> 48.9 A plausible, unconfirmed). Raw integer, no scaling. Slow tier (~10 s)."
+        "name": "BMS Max Discharge Current (Raw)"
       },
       "battery_bms_rated_capacity_raw": {
-        "name": "BMS Rated Capacity (Raw)",
-        "description": "BMS rated capacity (register 37076), RAW-ONLY. The official map says 0.1 kWh per count, which would give an implausible 94.2 kWh; x0.01 would give 9.42 kWh — plausible but unresolved (register 45350 'Battery capacity Ah' holds the same raw 942). Raw integer, no scaling. Slow tier (~10 s)."
+        "name": "BMS Rated Capacity (Raw)"
       },
       "battery_bms_power_raw": {
-        "name": "BMS Power (Raw)",
-        "description": "BMS power (register 37080), RAW-ONLY. The official map says U32 W, but the observed words FFFFF996 are implausible as U32 (4294965654); the signed reading (-1642 W) is plausible but contradicts the official type — interpretation unconfirmed. Raw integer, no scaling. Slow tier (~10 s)."
+        "name": "BMS Power (Raw)"
       }
     }
   },

@@ -15,6 +15,7 @@ from custom_components.goodwe_eha.decode import (
     enum_label,
     int16_scaled,
     int32_signed,
+    uint16_scaled,
     uint32,
 )
 
@@ -163,3 +164,25 @@ class TestEnumLabel:
             4: "flash (upgrade)",
             5: "power-on self-check",
         }
+
+
+class TestUint16Scaled:
+    """uint16 x scale decode: single register, unsigned, scaled."""
+
+    def test_voltage_and_frequency_scales(self):
+        assert uint16_scaled([2425], 0.1) == pytest.approx(242.5)
+        assert uint16_scaled([4997], 0.01) == pytest.approx(49.97)
+
+    def test_high_bit_stays_positive(self):
+        assert uint16_scaled([0x8000], 0.1) == pytest.approx(3276.8)
+        assert uint16_scaled([0xFFFF], 0.1) == pytest.approx(6553.5)
+
+    def test_wrong_register_count_rejected(self):
+        with pytest.raises(ValueError):
+            uint16_scaled([0x0001, 0x0002], 0.1)
+
+    def test_word_out_of_uint16_range_rejected(self):
+        with pytest.raises(ValueError):
+            uint16_scaled([0x10000], 0.1)
+        with pytest.raises(ValueError):
+            uint16_scaled([-1], 0.1)

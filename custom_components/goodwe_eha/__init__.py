@@ -1,19 +1,23 @@
 """The GoodWe EHA G20 local integration.
 
 Local-only: speaks Modbus TCP (FC03 decimal addresses) directly to the
-GoodWe dongle. No cloud, no SEMS API. See docs/adr/ for design decisions
-and GLOSSARY.md for domain language.
+GoodWe dongle. No cloud, no SEMS API. See docs/adr/ for design decisions,
+docs/registers.md for the register map, and GLOSSARY.md for domain
+language.
 
-Two-tier polling (ticket #2, amended 2026-12-21):
-- fast tier (~2 s): second-scale-changing power-flow values — battery
-  power/current/mode, PV power, inverter power, grid exchange;
-- slow tier (~10 s, independently configurable): state of charge (SOC)
-  and inverter work mode — the mechanism tickets #4/#5 will fill.
+Two-tier polling (tickets #2 and #4, configurable via the options flow):
+- fast tier (~2 s default): second-scale-changing power-flow values —
+  battery power/current/mode, PV power, inverter power, grid exchange;
+- slow tier (~10 s default): state of charge (SOC), inverter work mode,
+  and the 44 ticket #4 telemetry entities (PV strings + MPPT powers,
+  per-phase V/I/freq/power, load powers raw-only, meter energy/power/V/I,
+  BMS SOH + raw-only detail).
 
 Both tiers share ONE Modbus TCP client (single connection to the dongle;
 the client serializes reads). Fail-safe per tier: 3 consecutive read
-failures make that tier's entities unavailable and reconnect with
-backoff; stale values are never served as fresh.
+failures make that tier's entities unavailable and back off; only
+transport errors close the shared socket. Stale values are never served
+as fresh.
 
 Read-only: no writable entities, no writes to the device.
 """
@@ -22,10 +26,20 @@ from __future__ import annotations
 
 import logging
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .const import CONF_HOST, CONF_PORT, CONF_UNIT_ID, DOMAIN
+from .const import (
+    CONF_FAST_SCAN_INTERVAL,
+    CONF_HOST,
+    CONF_PORT,
+    CONF_SLOW_SCAN_INTERVAL,
+    CONF_UNIT_ID,
+    DOMAIN,
+    FAST_SCAN_INTERVAL,
+    SLOW_SCAN_INTERVAL,
+)
 from .coordinator import (
     GoodWeEhaConfigEntry,
     GoodWeEhaRuntimeData,
@@ -36,11 +50,13 @@ from .modbus import GoodWeModbusClient
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[str] = ["sensor"]
+PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) -> bool:
     """Set up GoodWe EHA G20 from a config entry."""
+    fast_interval = entry.options.get(CONF_FAST_SCAN_INTERVAL, FAST_SCAN_INTERVAL)
+    slow_interval = entry.options.get(CONF_SLOW_SCAN_INTERVAL, SLOW_SCAN_INTERVAL)
     client = GoodWeModbusClient(
         entry.data[CONF_HOST],
         entry.data[CONF_PORT],
@@ -48,8 +64,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
     )
     runtime = GoodWeEhaRuntimeData(
         client=client,
-        fast=GoodWeFastCoordinator(hass, client, config_entry=entry),
-        slow=GoodWeSlowCoordinator(hass, client, config_entry=entry),
+        fast=GoodWeFastCoordinator(
+            hass,
+            client,
+            config_entry=entry,
+            scan_interval=fast_interval,
+            owns_client=False,
+        ),
+        slow=GoodWeSlowCoordinator(
+            hass,
+            client,
+            config_entry=entry,
+            scan_interval=slow_interval,
+            owns_client=False,
+        ),
     )
     entry.runtime_data = runtime
 
@@ -77,10 +105,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
             "slow-tier first refresh failed; entities will populate on the "
             "next slow poll"
         )
-    except BaseException:
+    except Exception:
         _LOGGER.warning("slow-tier first refresh failed unexpectedly", exc_info=True)
+    except BaseException:
+        await runtime.async_shutdown()
+        raise
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        await runtime.async_shutdown()
+        raise
     return True
 
 

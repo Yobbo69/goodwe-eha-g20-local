@@ -1,4 +1,4 @@
-"""RED: decode units for the ticket #4 register types.
+"""Decode units for the ticket #4 register types.
 
 New decode primitives the slow-tier telemetry needs (ticket #4):
 - float32: IEEE-754 binary32, two registers, high word first (meter
@@ -9,7 +9,7 @@ New decode primitives the slow-tier telemetry needs (ticket #4):
   the confirmed protocol word order with NO scaling and NO sign
   assumption beyond the official type; the GLOSSARY's raw-only
   register rule ships these as raw integers with the uncertainty
-  documented in the entity description.
+  documented in the entity attributes and docs/registers.md.
 
 Expected values below are hand-computed IEEE-754 / two's-complement
 literals (independent of the implementation), not struct round-trips.
@@ -32,8 +32,8 @@ class TestFloat32:
     Meter energy totals (36015 sell / 36017 buy) are declared float in
     the official GoodWe EMS map ("Energy-Total-Sell/Buy, RO float, 2
     registers"). Field observation 2026-12-21: both read 0.0 and are
-    NOT accumulating — the anomaly is flagged in the entity
-    description, the decode itself follows the official type.
+    NOT accumulating — the anomaly is flagged in entity attributes and
+    docs/registers.md; the decode itself follows the official type.
     """
 
     def test_zero(self):
@@ -60,6 +60,19 @@ class TestFloat32:
         # Word-order guard: swapping the words would yield a denormal
         # (~2.3e-41), nowhere near 1.0.
         assert float32([0x3F80, 0x0000]) == pytest.approx(1.0)
+
+    @pytest.mark.parametrize(
+        "words",
+        [
+            [0xFFFF, 0xFFFF],  # GoodWe fill sentinel -> NaN
+            [0x7FC0, 0x0000],  # quiet NaN
+            [0x7F80, 0x0000],  # +inf
+            [0xFF80, 0x0000],  # -inf
+        ],
+    )
+    def test_non_finite_payload_rejected(self, words):
+        with pytest.raises(ValueError, match="non-finite"):
+            float32(words)
 
     def test_wrong_register_count_rejected(self):
         with pytest.raises(ValueError):
@@ -88,8 +101,8 @@ class TestInt32Scaled:
         assert int32_scaled([0x0000, 0x0610], 0.1) == pytest.approx(155.2)
 
     def test_negative_x01(self):
-        # -50.4 -> raw -504 = 0xFFFF_FFE0... field-verified battery
-        # power seed uses -504 W; at x0.1 raw -504 -> -50.4.
+        # -50.4 -> raw -504 = 0xFFFF_FE08 (field-verified battery power
+        # seed uses -504 W; at x0.1 raw -504 -> -50.4).
         assert int32_scaled([0xFFFF, 0xFE08], 0.1) == pytest.approx(-50.4)
 
     def test_zero(self):

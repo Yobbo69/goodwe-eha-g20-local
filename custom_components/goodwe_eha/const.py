@@ -11,14 +11,20 @@ DEFAULT_PORT = 502
 DEFAULT_UNIT_ID = 247
 
 # Polling tiers (design decision 2026-12-21: fast ~2 s, slow ~10 s, tunable
-# independently — ticket #2 amendment).
+# independently via the options flow — ticket #2 amendment).
 FAST_SCAN_INTERVAL = 2
+FAST_SCAN_INTERVAL_MIN = 1
+FAST_SCAN_INTERVAL_MAX = 60
 SLOW_SCAN_INTERVAL = 10
+SLOW_SCAN_INTERVAL_MIN = 5
+SLOW_SCAN_INTERVAL_MAX = 300
 
-# Config keys
+# Config / option keys
 CONF_HOST = "host"
 CONF_PORT = "port"
 CONF_UNIT_ID = "unit_id"
+CONF_FAST_SCAN_INTERVAL = "fast_scan_interval"
+CONF_SLOW_SCAN_INTERVAL = "slow_scan_interval"
 
 # Battery state of charge (tracer bullet, ticket #1): decimal address 37007
 # served via FC03 holding registers as a plain integer percent.
@@ -28,6 +34,8 @@ CONF_UNIT_ID = "unit_id"
 SOC_ADDRESS = 37007
 SOC_MIN_PERCENT = 0
 SOC_MAX_PERCENT = 100
+SOH_MIN_PERCENT = 0
+SOH_MAX_PERCENT = 100
 
 # --- Fast tier (~2 s): second-scale-changing power-flow values -----------
 # All FC03 holding registers at decimal addresses, big-endian word order
@@ -49,10 +57,9 @@ BATTERY_MODES = {0: "none", 1: "standby", 2: "discharging", 3: "charging"}
 PV_POWER_ADDRESS = 35301  # uint32 W (observed 2435..2446)
 INVERTER_POWER_ADDRESS = 35137  # int32 W (observed 1496..1719)
 GRID_EXCHANGE_ADDRESS = 35139  # int32 W (observed -128..+33)
-# SIGN CONVENTION PENDING CROSS-CHECK vs the SEMS app (ticket #2): the
-# official map calls 35139 "Total on-grid active power"; whether positive
-# means import or export on this installation is not yet field-confirmed.
-# Flagged in the entity description until cross-checked.
+# SIGN CONFIRMED 2026-12-21 (ticket #2 field test): positive = export,
+# negative = import — a live probe read +6009 W during an owner-verified
+# ~6 kW export, and the meter total (36025) agreed at +6027 W.
 
 # --- Slow tier (~10 s, independently configurable) -----------------------
 WORK_MODE_ADDRESS = 35187  # enum, observed 1 = on-grid

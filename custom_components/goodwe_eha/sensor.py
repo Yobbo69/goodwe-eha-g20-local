@@ -1,54 +1,117 @@
-"""Sensor platform: three devices carrying the ticket #2 tier entities.
+"""Sensor platform: three role devices carrying fast- and slow-tier entities.
 
-Entity-naming / device-assignment conventions established here (ticket #2,
-amended 2026-12-21) — the rest of the build follows them:
+Entity-naming / device-assignment conventions (tickets #2 and #4):
 
-* Devices are assigned by physical role: **Battery**, **Inverter**,
-  **Meter**. Device identifiers are ``(DOMAIN, "{entry_id}_{role}")``.
+* Devices are assigned by physical role: **Inverter**, **Battery**,
+  **Meter**. Device identifiers are ``(DOMAIN, "{entry_id}_{role}")``;
+  Battery and Meter link ``via_device`` to the Inverter.
 * Entity unique ids are ``"{entry_id}-{role}-{key}"`` (e.g.
   ``{entry_id}-battery-power``); with ``_attr_has_entity_name = True`` the
   friendly name comes from the translation key, so entity ids read
   ``sensor.{device}_{key}`` (e.g. ``sensor.battery_power``).
 * The ticket-#1 SOC entity keeps its identity (unique id
   ``{entry_id}-battery-soc``, entity id ``sensor.battery_state_of_charge``)
-  across the re-tier to slow — the entity stays, only its coordinator
-  changes. No duplicate SOC entity is ever created.
+  across the re-tier to slow — no duplicate SOC entity is ever created.
 * Enum sensors (battery mode, work mode) expose the decoded **label
   string** as state (not an ENUM device class): the decode layer's
   unknown-code fallback stays visible instead of tripping HA's strict
   options validation.
-* Sign conventions are documented in entity descriptions: battery power
-  negative = charge; grid-exchange sign is flagged PENDING cross-check
-  against the SEMS app (ticket #2).
+* All 52 sensors share a single ``GoodWeSensorEntityDescription`` table
+  and ``GoodWeSensorEntity`` class. Static provenance (register address,
+  ``raw_only`` flag, and concise sign/uncertainty/anomaly notes) is
+  exposed in ``extra_state_attributes`` and excluded from the recorder
+  via ``_unrecorded_attributes``; full documentation lives in
+  ``docs/registers.md`` (HA ``strings.json`` disallows entity
+  ``description`` keys).
+* Meter energy totals (36015/36017) withhold ``state_class`` until their
+  not-accumulating anomaly and unit are field-confirmed, preventing
+  unverified readings from entering long-term statistics or the Energy
+  Dashboard.
 
 Availability follows each entity's own tier coordinator: after 3
 consecutive read failures on that tier the entity goes unavailable and
 the last value is no longer served (never stale-as-fresh).
-
-Ticket #4 (2026-12-21) extends the slow tier with 44 telemetry
-entities (PV strings + MPPT powers, per-phase V/I/freq/power, rated
-power and load powers, meter energy/power/V/I, BMS SOH + raw detail).
-They are declared as a spec table (`_SensorSpec` / `_SLOW_TIER_SPECS`)
-below instead of per-entity classes; raw-only registers carry no
-device class and no unit, and their descriptions document the
-unresolved scale (GLOSSARY: raw-only register rule).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any, Literal
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
+)
+from homeassistant.const import (
+    PERCENTAGE,
+    UnitOfElectricCurrent,
+    UnitOfElectricPotential,
+    UnitOfEnergy,
+    UnitOfFrequency,
+    UnitOfPower,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import (
+    BACKUP_LOAD_POWER_ADDRESS,
+    BATTERY_CURRENT_ADDRESS,
+    BATTERY_MODE_ADDRESS,
+    BATTERY_POWER_ADDRESS,
+    BMS_MAX_CHARGE_CURRENT_ADDRESS,
+    BMS_MAX_DISCHARGE_CURRENT_ADDRESS,
+    BMS_POWER_ADDRESS,
+    BMS_RATED_CAPACITY_ADDRESS,
+    BMS_SOH_ADDRESS,
+    DOMAIN,
+    GRID_EXCHANGE_ADDRESS,
+    INVERTER_POWER_ADDRESS,
+    METER_CURRENT_R_ADDRESS,
+    METER_CURRENT_S_ADDRESS,
+    METER_CURRENT_T_ADDRESS,
+    METER_ENERGY_BUY_ADDRESS,
+    METER_ENERGY_SELL_ADDRESS,
+    METER_POWER_R_ADDRESS,
+    METER_POWER_S_ADDRESS,
+    METER_POWER_T_ADDRESS,
+    METER_POWER_TOTAL_ADDRESS,
+    METER_VOLTAGE_R_ADDRESS,
+    METER_VOLTAGE_S_ADDRESS,
+    METER_VOLTAGE_T_ADDRESS,
+    MPPT1_POWER_ADDRESS,
+    MPPT2_POWER_ADDRESS,
+    MPPT3_POWER_ADDRESS,
+    MPPT4_POWER_ADDRESS,
+    PV1_CURRENT_ADDRESS,
+    PV1_VOLTAGE_ADDRESS,
+    PV2_CURRENT_ADDRESS,
+    PV2_VOLTAGE_ADDRESS,
+    PV3_CURRENT_ADDRESS,
+    PV3_VOLTAGE_ADDRESS,
+    PV4_CURRENT_ADDRESS,
+    PV4_VOLTAGE_ADDRESS,
+    PV_POWER_ADDRESS,
+    RATED_POWER_ADDRESS,
+    R_PHASE_CURRENT_ADDRESS,
+    R_PHASE_FREQUENCY_ADDRESS,
+    R_PHASE_POWER_ADDRESS,
+    R_PHASE_VOLTAGE_ADDRESS,
+    SOC_ADDRESS,
+    S_PHASE_CURRENT_ADDRESS,
+    S_PHASE_FREQUENCY_ADDRESS,
+    S_PHASE_POWER_ADDRESS,
+    S_PHASE_VOLTAGE_ADDRESS,
+    TOTAL_LOAD_POWER_ADDRESS,
+    T_PHASE_CURRENT_ADDRESS,
+    T_PHASE_FREQUENCY_ADDRESS,
+    T_PHASE_POWER_ADDRESS,
+    T_PHASE_VOLTAGE_ADDRESS,
+    WORK_MODE_ADDRESS,
+)
 from .coordinator import (
     DATA_KEY_BATTERY_CURRENT,
     DATA_KEY_BATTERY_MODE,
@@ -62,15 +125,15 @@ from .coordinator import (
     DATA_KEY_INVERTER_POWER,
     DATA_KEY_LOAD_BACKUP_RAW,
     DATA_KEY_LOAD_TOTAL_RAW,
+    DATA_KEY_METER_CURRENT_R,
+    DATA_KEY_METER_CURRENT_S,
+    DATA_KEY_METER_CURRENT_T,
     DATA_KEY_METER_ENERGY_BUY,
     DATA_KEY_METER_ENERGY_SELL,
     DATA_KEY_METER_POWER_R,
     DATA_KEY_METER_POWER_S,
     DATA_KEY_METER_POWER_T,
     DATA_KEY_METER_POWER_TOTAL,
-    DATA_KEY_METER_CURRENT_R,
-    DATA_KEY_METER_CURRENT_S,
-    DATA_KEY_METER_CURRENT_T,
     DATA_KEY_METER_VOLTAGE_R,
     DATA_KEY_METER_VOLTAGE_S,
     DATA_KEY_METER_VOLTAGE_T,
@@ -104,23 +167,460 @@ from .coordinator import (
     DATA_KEY_WORK_MODE,
     GoodWeEhaConfigEntry,
     GoodWeEhaRuntimeData,
-    GoodWeSlowCoordinator,
     GoodWeTierCoordinator,
 )
+
+# Coordinators handle all polling, so no entity-level parallel updates needed.
+PARALLEL_UPDATES = 0
 
 # Device models per ADR-0002 / field hardware.
 BATTERY_MODEL = "GW9.0-BAT-D-G20"
 INVERTER_MODEL = "GW9.999K-EHA-G20"
+_ROLE_MODELS = {"battery": BATTERY_MODEL, "inverter": INVERTER_MODEL}
 
 
-def _device_info(entry: GoodWeEhaConfigEntry, role: str, model: str | None = None):
-    """DeviceInfo for one role device, per the naming conventions above."""
-    return DeviceInfo(
+@dataclass(frozen=True, kw_only=True)
+class GoodWeSensorEntityDescription(SensorEntityDescription):
+    """Static metadata for one GoodWe EHA G20 sensor entity."""
+
+    tier: Literal["fast", "slow"]
+    role: Literal["battery", "inverter", "meter"]
+    data_key: str
+    register: int
+    raw_only: bool = False
+    note: str | None = None
+
+
+def _device_info(entry: GoodWeEhaConfigEntry, role: str) -> DeviceInfo:
+    """DeviceInfo for one role device; Battery/Meter link via Inverter."""
+    info = DeviceInfo(
         identifiers={(DOMAIN, f"{entry.entry_id}_{role}")},
         name=role.capitalize(),
         manufacturer="GoodWe",
-        model=model,
+        model=_ROLE_MODELS.get(role),
     )
+    if role != "inverter":
+        info["via_device"] = (DOMAIN, f"{entry.entry_id}_inverter")
+    return info
+
+
+def _raw_desc(
+    role: Literal["battery", "inverter", "meter"],
+    key: str,
+    translation_key: str,
+    data_key: str,
+    register: int,
+    note: str,
+) -> GoodWeSensorEntityDescription:
+    """Raw-only sensor description: no device class, unit, or state class."""
+    return GoodWeSensorEntityDescription(
+        key=key,
+        translation_key=translation_key,
+        tier="slow",
+        role=role,
+        data_key=data_key,
+        register=register,
+        raw_only=True,
+        note=note,
+    )
+
+
+def _pv_string_descriptions(string_no: int) -> tuple[GoodWeSensorEntityDescription, ...]:
+    """PV string V/I descriptions for one MPPT input (U16 x0.1 V/A)."""
+    v_key, i_key, v_reg, i_reg = {
+        1: (DATA_KEY_PV1_VOLTAGE, DATA_KEY_PV1_CURRENT, PV1_VOLTAGE_ADDRESS, PV1_CURRENT_ADDRESS),
+        2: (DATA_KEY_PV2_VOLTAGE, DATA_KEY_PV2_CURRENT, PV2_VOLTAGE_ADDRESS, PV2_CURRENT_ADDRESS),
+        3: (DATA_KEY_PV3_VOLTAGE, DATA_KEY_PV3_CURRENT, PV3_VOLTAGE_ADDRESS, PV3_CURRENT_ADDRESS),
+        4: (DATA_KEY_PV4_VOLTAGE, DATA_KEY_PV4_CURRENT, PV4_VOLTAGE_ADDRESS, PV4_CURRENT_ADDRESS),
+    }[string_no]
+    return (
+        GoodWeSensorEntityDescription(
+            key=f"pv{string_no}_voltage",
+            translation_key=f"inverter_pv{string_no}_voltage",
+            tier="slow",
+            role="inverter",
+            data_key=v_key,
+            register=v_reg,
+            device_class=SensorDeviceClass.VOLTAGE,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+            suggested_display_precision=1,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        GoodWeSensorEntityDescription(
+            key=f"pv{string_no}_current",
+            translation_key=f"inverter_pv{string_no}_current",
+            tier="slow",
+            role="inverter",
+            data_key=i_key,
+            register=i_reg,
+            device_class=SensorDeviceClass.CURRENT,
+            native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+            suggested_display_precision=1,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+    )
+
+
+def _mppt_power_descriptions() -> tuple[GoodWeSensorEntityDescription, ...]:
+    """MPPT input active power descriptions (uint32 W)."""
+    return tuple(
+        GoodWeSensorEntityDescription(
+            key=f"mppt{n}_power",
+            translation_key=f"inverter_mppt{n}_power",
+            tier="slow",
+            role="inverter",
+            data_key=data_key,
+            register=reg,
+            device_class=SensorDeviceClass.POWER,
+            native_unit_of_measurement=UnitOfPower.WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+        )
+        for n, data_key, reg in (
+            (1, DATA_KEY_MPPT1_POWER, MPPT1_POWER_ADDRESS),
+            (2, DATA_KEY_MPPT2_POWER, MPPT2_POWER_ADDRESS),
+            (3, DATA_KEY_MPPT3_POWER, MPPT3_POWER_ADDRESS),
+            (4, DATA_KEY_MPPT4_POWER, MPPT4_POWER_ADDRESS),
+        )
+    )
+
+
+def _phase_descriptions(phase: str) -> tuple[GoodWeSensorEntityDescription, ...]:
+    """Per-phase inverter V/I/freq/power descriptions for 'r'/'s'/'t'."""
+    v_key, i_key, f_key, p_key, v_reg, i_reg, f_reg, p_reg = {
+        "r": (
+            DATA_KEY_PER_PHASE_VOLTAGE_R,
+            DATA_KEY_PER_PHASE_CURRENT_R,
+            DATA_KEY_PER_PHASE_FREQUENCY_R,
+            DATA_KEY_PER_PHASE_POWER_R,
+            R_PHASE_VOLTAGE_ADDRESS,
+            R_PHASE_CURRENT_ADDRESS,
+            R_PHASE_FREQUENCY_ADDRESS,
+            R_PHASE_POWER_ADDRESS,
+        ),
+        "s": (
+            DATA_KEY_PER_PHASE_VOLTAGE_S,
+            DATA_KEY_PER_PHASE_CURRENT_S,
+            DATA_KEY_PER_PHASE_FREQUENCY_S,
+            DATA_KEY_PER_PHASE_POWER_S,
+            S_PHASE_VOLTAGE_ADDRESS,
+            S_PHASE_CURRENT_ADDRESS,
+            S_PHASE_FREQUENCY_ADDRESS,
+            S_PHASE_POWER_ADDRESS,
+        ),
+        "t": (
+            DATA_KEY_PER_PHASE_VOLTAGE_T,
+            DATA_KEY_PER_PHASE_CURRENT_T,
+            DATA_KEY_PER_PHASE_FREQUENCY_T,
+            DATA_KEY_PER_PHASE_POWER_T,
+            T_PHASE_VOLTAGE_ADDRESS,
+            T_PHASE_CURRENT_ADDRESS,
+            T_PHASE_FREQUENCY_ADDRESS,
+            T_PHASE_POWER_ADDRESS,
+        ),
+    }[phase]
+    return (
+        GoodWeSensorEntityDescription(
+            key=f"phase_{phase}_voltage",
+            translation_key=f"inverter_phase_{phase}_voltage",
+            tier="slow",
+            role="inverter",
+            data_key=v_key,
+            register=v_reg,
+            device_class=SensorDeviceClass.VOLTAGE,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+            suggested_display_precision=1,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        GoodWeSensorEntityDescription(
+            key=f"phase_{phase}_current",
+            translation_key=f"inverter_phase_{phase}_current",
+            tier="slow",
+            role="inverter",
+            data_key=i_key,
+            register=i_reg,
+            device_class=SensorDeviceClass.CURRENT,
+            native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+            suggested_display_precision=1,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        GoodWeSensorEntityDescription(
+            key=f"phase_{phase}_frequency",
+            translation_key=f"inverter_phase_{phase}_frequency",
+            tier="slow",
+            role="inverter",
+            data_key=f_key,
+            register=f_reg,
+            device_class=SensorDeviceClass.FREQUENCY,
+            native_unit_of_measurement=UnitOfFrequency.HERTZ,
+            suggested_display_precision=2,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        GoodWeSensorEntityDescription(
+            key=f"phase_{phase}_power",
+            translation_key=f"inverter_phase_{phase}_power",
+            tier="slow",
+            role="inverter",
+            data_key=p_key,
+            register=p_reg,
+            device_class=SensorDeviceClass.POWER,
+            native_unit_of_measurement=UnitOfPower.WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+    )
+
+
+def _meter_power_descriptions() -> tuple[GoodWeSensorEntityDescription, ...]:
+    """Meter per-phase + total active power descriptions (int32 W)."""
+    return tuple(
+        GoodWeSensorEntityDescription(
+            key=f"power_{phase}",
+            translation_key=f"meter_power_{phase}",
+            tier="slow",
+            role="meter",
+            data_key=data_key,
+            register=reg,
+            device_class=SensorDeviceClass.POWER,
+            native_unit_of_measurement=UnitOfPower.WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+        )
+        for phase, data_key, reg in (
+            ("r", DATA_KEY_METER_POWER_R, METER_POWER_R_ADDRESS),
+            ("s", DATA_KEY_METER_POWER_S, METER_POWER_S_ADDRESS),
+            ("t", DATA_KEY_METER_POWER_T, METER_POWER_T_ADDRESS),
+            ("total", DATA_KEY_METER_POWER_TOTAL, METER_POWER_TOTAL_ADDRESS),
+        )
+    )
+
+
+def _meter_vi_descriptions() -> tuple[GoodWeSensorEntityDescription, ...]:
+    """Meter per-phase voltage/current descriptions (U16 x0.1)."""
+    return tuple(
+        GoodWeSensorEntityDescription(
+            key=f"{kind}_{phase}",
+            translation_key=f"meter_{kind}_{phase}",
+            tier="slow",
+            role="meter",
+            data_key=data_key,
+            register=reg,
+            device_class=device_class,
+            native_unit_of_measurement=unit,
+            suggested_display_precision=1,
+            state_class=SensorStateClass.MEASUREMENT,
+        )
+        for kind, device_class, unit, entries in (
+            (
+                "voltage",
+                SensorDeviceClass.VOLTAGE,
+                UnitOfElectricPotential.VOLT,
+                (
+                    ("r", DATA_KEY_METER_VOLTAGE_R, METER_VOLTAGE_R_ADDRESS),
+                    ("s", DATA_KEY_METER_VOLTAGE_S, METER_VOLTAGE_S_ADDRESS),
+                    ("t", DATA_KEY_METER_VOLTAGE_T, METER_VOLTAGE_T_ADDRESS),
+                ),
+            ),
+            (
+                "current",
+                SensorDeviceClass.CURRENT,
+                UnitOfElectricCurrent.AMPERE,
+                (
+                    ("r", DATA_KEY_METER_CURRENT_R, METER_CURRENT_R_ADDRESS),
+                    ("s", DATA_KEY_METER_CURRENT_S, METER_CURRENT_S_ADDRESS),
+                    ("t", DATA_KEY_METER_CURRENT_T, METER_CURRENT_T_ADDRESS),
+                ),
+            ),
+        )
+        for phase, data_key, reg in entries
+    )
+
+
+# Ordered with Inverter first so the parent device exists before Battery
+# and Meter reference it via `via_device`.
+SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
+    # --- Inverter device (fast + slow) -----------------------------------
+    GoodWeSensorEntityDescription(
+        key="pv_power",
+        translation_key="inverter_pv_power",
+        tier="fast",
+        role="inverter",
+        data_key=DATA_KEY_PV_POWER,
+        register=PV_POWER_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GoodWeSensorEntityDescription(
+        key="power",
+        translation_key="inverter_power",
+        tier="fast",
+        role="inverter",
+        data_key=DATA_KEY_INVERTER_POWER,
+        register=INVERTER_POWER_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GoodWeSensorEntityDescription(
+        key="work_mode",
+        translation_key="inverter_work_mode",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_WORK_MODE,
+        register=WORK_MODE_ADDRESS,
+    ),
+    _raw_desc(
+        "inverter",
+        "rated_power_raw",
+        "inverter_rated_power_raw",
+        DATA_KEY_RATED_POWER_RAW,
+        RATED_POWER_ADDRESS,
+        "Raw-only: observed 16384 is implausible as W and sources contradict (official U16 vs parallel U32 W); unresolved.",
+    ),
+    *(desc for n in (1, 2, 3, 4) for desc in _pv_string_descriptions(n)),
+    *_mppt_power_descriptions(),
+    *(desc for ph in ("r", "s", "t") for desc in _phase_descriptions(ph)),
+    _raw_desc(
+        "inverter",
+        "load_backup_power_raw",
+        "inverter_load_backup_power_raw",
+        DATA_KEY_LOAD_BACKUP_RAW,
+        BACKUP_LOAD_POWER_ADDRESS,
+        "Raw-only: official int32 W contradicts morning power balance; unconfirmed pending charging-window check.",
+    ),
+    _raw_desc(
+        "inverter",
+        "load_total_power_raw",
+        "inverter_load_total_power_raw",
+        DATA_KEY_LOAD_TOTAL_RAW,
+        TOTAL_LOAD_POWER_ADDRESS,
+        "Raw-only: official int32 W contradicts observed house load; unconfirmed.",
+    ),
+    # --- Battery device (fast + slow) ------------------------------------
+    GoodWeSensorEntityDescription(
+        key="power",
+        translation_key="battery_power",
+        tier="fast",
+        role="battery",
+        data_key=DATA_KEY_BATTERY_POWER,
+        register=BATTERY_POWER_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        note="Negative = charging, positive = discharging.",
+    ),
+    GoodWeSensorEntityDescription(
+        key="current",
+        translation_key="battery_current",
+        tier="fast",
+        role="battery",
+        data_key=DATA_KEY_BATTERY_CURRENT,
+        register=BATTERY_CURRENT_ADDRESS,
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        suggested_display_precision=1,
+        state_class=SensorStateClass.MEASUREMENT,
+        note="Negative = charging, positive = discharging.",
+    ),
+    GoodWeSensorEntityDescription(
+        key="mode",
+        translation_key="battery_mode",
+        tier="fast",
+        role="battery",
+        data_key=DATA_KEY_BATTERY_MODE,
+        register=BATTERY_MODE_ADDRESS,
+    ),
+    GoodWeSensorEntityDescription(
+        key="soc",
+        translation_key="battery_soc",
+        tier="slow",
+        role="battery",
+        data_key=DATA_KEY_SOC,
+        register=SOC_ADDRESS,
+        device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GoodWeSensorEntityDescription(
+        key="soh",
+        translation_key="battery_state_of_health",
+        tier="slow",
+        role="battery",
+        data_key=DATA_KEY_BMS_SOH,
+        register=BMS_SOH_ADDRESS,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    _raw_desc(
+        "battery",
+        "bms_max_charge_current_raw",
+        "battery_bms_max_charge_current_raw",
+        DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
+        BMS_MAX_CHARGE_CURRENT_ADDRESS,
+        "Raw-only: official U16 A is implausible at 471 (x0.1 A plausible); unconfirmed.",
+    ),
+    _raw_desc(
+        "battery",
+        "bms_max_discharge_current_raw",
+        "battery_bms_max_discharge_current_raw",
+        DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW,
+        BMS_MAX_DISCHARGE_CURRENT_ADDRESS,
+        "Raw-only: official U16 A is implausible at 489 (x0.1 A plausible); unconfirmed.",
+    ),
+    _raw_desc(
+        "battery",
+        "bms_rated_capacity_raw",
+        "battery_bms_rated_capacity_raw",
+        DATA_KEY_BMS_RATED_CAPACITY_RAW,
+        BMS_RATED_CAPACITY_ADDRESS,
+        "Raw-only: official 0.1 kWh contradicts datasheet and reading drifted (942 vs 9420); unresolved.",
+    ),
+    _raw_desc(
+        "battery",
+        "bms_power_raw",
+        "battery_bms_power_raw",
+        DATA_KEY_BMS_POWER_RAW,
+        BMS_POWER_ADDRESS,
+        "Raw-only: official U32 W kept; earlier signed reading contradicted map type; unconfirmed.",
+    ),
+    # --- Meter device (fast + slow) --------------------------------------
+    GoodWeSensorEntityDescription(
+        key="grid_exchange",
+        translation_key="meter_grid_exchange",
+        tier="fast",
+        role="meter",
+        data_key=DATA_KEY_GRID_EXCHANGE,
+        register=GRID_EXCHANGE_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        note="Positive = export, negative = import (field-confirmed 2026-12-21).",
+    ),
+    GoodWeSensorEntityDescription(
+        key="energy_sell",
+        translation_key="meter_energy_sell",
+        tier="slow",
+        role="meter",
+        data_key=DATA_KEY_METER_ENERGY_SELL,
+        register=METER_ENERGY_SELL_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=1,
+        note="Anomaly: observed 0.0 and not accumulating on 2026-12-21; unit unconfirmed, state_class withheld until verified.",
+    ),
+    GoodWeSensorEntityDescription(
+        key="energy_buy",
+        translation_key="meter_energy_buy",
+        tier="slow",
+        role="meter",
+        data_key=DATA_KEY_METER_ENERGY_BUY,
+        register=METER_ENERGY_BUY_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=1,
+        note="Anomaly: observed 0.0 and not accumulating on 2026-12-21; unit unconfirmed, state_class withheld until verified.",
+    ),
+    *_meter_power_descriptions(),
+    *_meter_vi_descriptions(),
+)
 
 
 async def async_setup_entry(
@@ -131,45 +631,37 @@ async def async_setup_entry(
     """Set up the GoodWe EHA sensors from a config entry."""
     del hass
     runtime: GoodWeEhaRuntimeData = entry.runtime_data
+    coordinators = {"fast": runtime.fast, "slow": runtime.slow}
     async_add_entities(
-        [
-            # Battery device — fast tier.
-            BatteryPowerSensor(runtime.fast, entry),
-            BatteryCurrentSensor(runtime.fast, entry),
-            BatteryModeSensor(runtime.fast, entry),
-            # Battery device — slow tier (re-tiered from fast, ticket #2).
-            BatterySocSensor(runtime.slow, entry),
-            # Inverter device — fast tier.
-            PvPowerSensor(runtime.fast, entry),
-            InverterPowerSensor(runtime.fast, entry),
-            # Inverter device — slow tier.
-            WorkModeSensor(runtime.slow, entry),
-            # Meter device — fast tier.
-            GridExchangeSensor(runtime.fast, entry),
-            # Ticket #4 slow-tier telemetry (PV strings, per-phase,
-            # loads, meter detail, BMS detail) — spec-driven table.
-            *(_SpecSensor(runtime.slow, entry, spec)
-              for spec in _SLOW_TIER_SPECS),
-        ]
+        GoodWeSensorEntity(coordinators[desc.tier], entry, desc)
+        for desc in SENSOR_DESCRIPTIONS
     )
 
 
-class _TierSensor(CoordinatorEntity[GoodWeTierCoordinator], SensorEntity):
-    """Base: availability + fresh-value guard bound to one tier."""
+class GoodWeSensorEntity(CoordinatorEntity[GoodWeTierCoordinator], SensorEntity):
+    """Single entity class for all GoodWe EHA G20 sensors."""
 
     _attr_has_entity_name = True
+    _unrecorded_attributes = frozenset({"register", "raw_only", "note"})
+    entity_description: GoodWeSensorEntityDescription
 
     def __init__(
         self,
         coordinator: GoodWeTierCoordinator,
         entry: GoodWeEhaConfigEntry,
-        role: str,
-        key: str,
+        description: GoodWeSensorEntityDescription,
     ) -> None:
-        """Bind to the tier coordinator; unique id per the convention."""
+        """Bind to the tier coordinator and attach static provenance attributes."""
         super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}-{role}-{key}"
-        self._device_key = f"{entry.entry_id}_{role}"
+        self.entity_description = description
+        self._attr_unique_id = f"{entry.entry_id}-{description.role}-{description.key}"
+        self._attr_device_info = _device_info(entry, description.role)
+        extra_attrs: dict[str, Any] = {"register": description.register}
+        if description.raw_only:
+            extra_attrs["raw_only"] = True
+        if description.note is not None:
+            extra_attrs["note"] = description.note
+        self._attr_extra_state_attributes = extra_attrs
 
     @property
     def available(self) -> bool:
@@ -177,487 +669,9 @@ class _TierSensor(CoordinatorEntity[GoodWeTierCoordinator], SensorEntity):
         return self.coordinator.is_available
 
     @property
-    def data_key(self) -> str:
-        """Coordinator data key this entity serves."""
-        raise NotImplementedError
-
-    @property
-    def native_value(self):
+    def native_value(self) -> Any:
         """Fresh value from this tier, or None — stale is never served."""
         data = self.coordinator.serveable_data
         if data is None:
             return None
-        return data[self.data_key]
-
-
-class BatteryPowerSensor(_TierSensor):
-    """Battery power (35182, int32 W). Negative = charge (documented)."""
-
-    _attr_device_class = SensorDeviceClass.POWER
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = "W"
-    _attr_translation_key = "battery_power"
-
-    def __init__(self, coordinator, entry) -> None:
-        super().__init__(coordinator, entry, "battery", "power")
-        self._attr_device_info = _device_info(entry, "battery", BATTERY_MODEL)
-
-    @property
-    def data_key(self) -> str:
-        return DATA_KEY_BATTERY_POWER
-
-
-class BatteryCurrentSensor(_TierSensor):
-    """Battery current (35181, int16 x0.1 A). Negative = charge."""
-
-    _attr_device_class = SensorDeviceClass.CURRENT
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = "A"
-    _attr_suggested_display_precision = 1
-    _attr_translation_key = "battery_current"
-
-    def __init__(self, coordinator, entry) -> None:
-        super().__init__(coordinator, entry, "battery", "current")
-        self._attr_device_info = _device_info(entry, "battery", BATTERY_MODEL)
-
-    @property
-    def data_key(self) -> str:
-        return DATA_KEY_BATTERY_CURRENT
-
-
-class BatteryModeSensor(_TierSensor):
-    """Battery mode (35184): label string — none/standby/discharging/charging."""
-
-    _attr_state_class = None
-    _attr_translation_key = "battery_mode"
-
-    def __init__(self, coordinator, entry) -> None:
-        super().__init__(coordinator, entry, "battery", "mode")
-        self._attr_device_info = _device_info(entry, "battery", BATTERY_MODEL)
-
-    @property
-    def data_key(self) -> str:
-        return DATA_KEY_BATTERY_MODE
-
-
-class BatterySocSensor(_TierSensor):
-    """State of charge (37007, plain integer percent).
-
-    Re-tiered fast -> slow by the ticket #2 amendment: the entity keeps
-    its ticket-#1 identity (unique id, entity id); only the coordinator
-    (and thus the update cadence) changes.
-    """
-
-    _attr_device_class = SensorDeviceClass.BATTERY
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = "%"
-    _attr_translation_key = "battery_soc"
-
-    def __init__(self, coordinator: GoodWeSlowCoordinator, entry) -> None:
-        super().__init__(coordinator, entry, "battery", "soc")
-        self._attr_device_info = _device_info(entry, "battery", BATTERY_MODEL)
-
-    @property
-    def data_key(self) -> str:
-        return DATA_KEY_SOC
-
-
-class PvPowerSensor(_TierSensor):
-    """PV total power (35301, uint32 W)."""
-
-    _attr_device_class = SensorDeviceClass.POWER
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = "W"
-    _attr_translation_key = "inverter_pv_power"
-
-    def __init__(self, coordinator, entry) -> None:
-        super().__init__(coordinator, entry, "inverter", "pv_power")
-        self._attr_device_info = _device_info(entry, "inverter", INVERTER_MODEL)
-
-    @property
-    def data_key(self) -> str:
-        return DATA_KEY_PV_POWER
-
-
-class InverterPowerSensor(_TierSensor):
-    """Total inverter active power (35137, int32 W)."""
-
-    _attr_device_class = SensorDeviceClass.POWER
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = "W"
-    _attr_translation_key = "inverter_power"
-
-    def __init__(self, coordinator, entry) -> None:
-        super().__init__(coordinator, entry, "inverter", "power")
-        self._attr_device_info = _device_info(entry, "inverter", INVERTER_MODEL)
-
-    @property
-    def data_key(self) -> str:
-        return DATA_KEY_INVERTER_POWER
-
-
-class WorkModeSensor(_TierSensor):
-    """Inverter work mode (35187): label string per the confirmed map
-    (0 wait, 1 on-grid, 2 off-grid, 3 fault, 4 flash, 5 self-check)."""
-
-    _attr_translation_key = "inverter_work_mode"
-
-    def __init__(self, coordinator: GoodWeSlowCoordinator, entry) -> None:
-        super().__init__(coordinator, entry, "inverter", "work_mode")
-        self._attr_device_info = _device_info(entry, "inverter", INVERTER_MODEL)
-
-    @property
-    def data_key(self) -> str:
-        return DATA_KEY_WORK_MODE
-
-
-class GridExchangeSensor(_TierSensor):
-    """Grid exchange power (35139, int32 W).
-
-    Sign convention PENDING cross-check against the SEMS app (ticket #2):
-    the official map calls this "Total on-grid active power"; whether
-    positive means import or export on this installation is not yet
-    field-confirmed. Flagged in the entity description until then.
-    """
-
-    _attr_device_class = SensorDeviceClass.POWER
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = "W"
-    _attr_translation_key = "meter_grid_exchange"
-
-    def __init__(self, coordinator, entry) -> None:
-        super().__init__(coordinator, entry, "meter", "grid_exchange")
-        self._attr_device_info = _device_info(entry, "meter")
-
-    @property
-    def data_key(self) -> str:
-        return DATA_KEY_GRID_EXCHANGE
-
-
-# ---------------------------------------------------------------------------
-# Ticket #4: slow-tier telemetry entities.
-#
-# 44 new entities share one shape (role device + translation key + data
-# key + numeric attributes), so they are declared as a spec table and
-# instantiated through _SpecSensor instead of 44 near-identical
-# classes. Raw-only entities (GLOSSARY) carry NO device class and NO
-# unit — plain integers whose descriptions document the unresolved
-# scale/convention.
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _SensorSpec:
-    """Static shape of one ticket #4 sensor entity."""
-
-    role: str
-    key: str
-    translation_key: str
-    data_key: str
-    device_class: SensorDeviceClass | None = None
-    unit: str | None = None
-    precision: int | None = None
-    state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
-
-
-_ROLE_MODELS = {"battery": BATTERY_MODEL, "inverter": INVERTER_MODEL}
-
-
-class _SpecSensor(_TierSensor):
-    """One entity built from a _SensorSpec (ticket #4 entity table)."""
-
-    def __init__(
-        self, coordinator: GoodWeTierCoordinator, entry, spec: _SensorSpec
-    ) -> None:
-        super().__init__(coordinator, entry, spec.role, spec.key)
-        self._spec = spec
-        self._attr_translation_key = spec.translation_key
-        self._attr_device_class = spec.device_class
-        self._attr_native_unit_of_measurement = spec.unit
-        self._attr_suggested_display_precision = spec.precision
-        self._attr_state_class = spec.state_class
-        self._attr_device_info = _device_info(
-            entry, spec.role, _ROLE_MODELS.get(spec.role)
-        )
-
-    @property
-    def data_key(self) -> str:
-        return self._spec.data_key
-
-
-def _pv_string_specs(string_no: int) -> list[_SensorSpec]:
-    """PV string V/I specs for one MPPT input (x0.1 V/A, verified)."""
-    voltage_key, current_key = {
-        1: (DATA_KEY_PV1_VOLTAGE, DATA_KEY_PV1_CURRENT),
-        2: (DATA_KEY_PV2_VOLTAGE, DATA_KEY_PV2_CURRENT),
-        3: (DATA_KEY_PV3_VOLTAGE, DATA_KEY_PV3_CURRENT),
-        4: (DATA_KEY_PV4_VOLTAGE, DATA_KEY_PV4_CURRENT),
-    }[string_no]
-    return [
-        _SensorSpec(
-            "inverter",
-            f"pv{string_no}_voltage",
-            f"inverter_pv{string_no}_voltage",
-            voltage_key,
-            device_class=SensorDeviceClass.VOLTAGE,
-            unit="V",
-            precision=1,
-        ),
-        _SensorSpec(
-            "inverter",
-            f"pv{string_no}_current",
-            f"inverter_pv{string_no}_current",
-            current_key,
-            device_class=SensorDeviceClass.CURRENT,
-            unit="A",
-            precision=1,
-        ),
-    ]
-
-
-def _phase_specs(phase: str) -> list[_SensorSpec]:
-    """Per-phase V/I/freq/power specs for one phase letter ('r'/'s'/'t').
-
-    This installation is single-phase: R carries the real values, S/T
-    read 0 — the entities exist for all phases and stay 0.
-    """
-    voltage_key, current_key, frequency_key, power_key = {
-        "r": (
-            DATA_KEY_PER_PHASE_VOLTAGE_R,
-            DATA_KEY_PER_PHASE_CURRENT_R,
-            DATA_KEY_PER_PHASE_FREQUENCY_R,
-            DATA_KEY_PER_PHASE_POWER_R,
-        ),
-        "s": (
-            DATA_KEY_PER_PHASE_VOLTAGE_S,
-            DATA_KEY_PER_PHASE_CURRENT_S,
-            DATA_KEY_PER_PHASE_FREQUENCY_S,
-            DATA_KEY_PER_PHASE_POWER_S,
-        ),
-        "t": (
-            DATA_KEY_PER_PHASE_VOLTAGE_T,
-            DATA_KEY_PER_PHASE_CURRENT_T,
-            DATA_KEY_PER_PHASE_FREQUENCY_T,
-            DATA_KEY_PER_PHASE_POWER_T,
-        ),
-    }[phase]
-    return [
-        _SensorSpec(
-            "inverter",
-            f"phase_{phase}_voltage",
-            f"inverter_phase_{phase}_voltage",
-            voltage_key,
-            device_class=SensorDeviceClass.VOLTAGE,
-            unit="V",
-            precision=1,
-        ),
-        _SensorSpec(
-            "inverter",
-            f"phase_{phase}_current",
-            f"inverter_phase_{phase}_current",
-            current_key,
-            device_class=SensorDeviceClass.CURRENT,
-            unit="A",
-            precision=1,
-        ),
-        _SensorSpec(
-            "inverter",
-            f"phase_{phase}_frequency",
-            f"inverter_phase_{phase}_frequency",
-            frequency_key,
-            device_class=SensorDeviceClass.FREQUENCY,
-            unit="Hz",
-            precision=2,
-        ),
-        _SensorSpec(
-            "inverter",
-            f"phase_{phase}_power",
-            f"inverter_phase_{phase}_power",
-            power_key,
-            device_class=SensorDeviceClass.POWER,
-            unit="W",
-        ),
-    ]
-
-
-def _meter_power_specs() -> list[_SensorSpec]:
-    """Meter per-phase + total active power specs (int32 W)."""
-    return [
-        _SensorSpec(
-            "meter",
-            f"power_{phase}",
-            f"meter_power_{phase}",
-            data_key,
-            device_class=SensorDeviceClass.POWER,
-            unit="W",
-        )
-        for phase, data_key in (
-            ("r", DATA_KEY_METER_POWER_R),
-            ("s", DATA_KEY_METER_POWER_S),
-            ("t", DATA_KEY_METER_POWER_T),
-            ("total", DATA_KEY_METER_POWER_TOTAL),
-        )
-    ]
-
-
-def _meter_vi_specs() -> list[_SensorSpec]:
-    """Meter per-phase voltage/current specs (x0.1, verified)."""
-    specs = []
-    for kind, dc, unit, data_keys in (
-        (
-            "voltage",
-            SensorDeviceClass.VOLTAGE,
-            "V",
-            (
-                DATA_KEY_METER_VOLTAGE_R,
-                DATA_KEY_METER_VOLTAGE_S,
-                DATA_KEY_METER_VOLTAGE_T,
-            ),
-        ),
-        (
-            "current",
-            SensorDeviceClass.CURRENT,
-            "A",
-            (
-                DATA_KEY_METER_CURRENT_R,
-                DATA_KEY_METER_CURRENT_S,
-                DATA_KEY_METER_CURRENT_T,
-            ),
-        ),
-    ):
-        for phase, data_key in zip(("r", "s", "t"), data_keys):
-            specs.append(
-                _SensorSpec(
-                    "meter",
-                    f"{kind}_{phase}",
-                    f"meter_{kind}_{phase}",
-                    data_key,
-                    device_class=dc,
-                    unit=unit,
-                    precision=1,
-                )
-            )
-    return specs
-
-
-# Raw-only spec helper: no device class, no unit, no state class —
-# plain integers per the GLOSSARY raw-only register rule.
-def _raw_spec(role: str, key: str, translation_key: str, data_key: str):
-    return _SensorSpec(
-        role, key, translation_key, data_key, state_class=None
-    )
-
-
-def _mppt_power_specs() -> list[_SensorSpec]:
-    return [
-        _SensorSpec(
-            "inverter",
-            f"mppt{n}_power",
-            f"inverter_mppt{n}_power",
-            data_key,
-            device_class=SensorDeviceClass.POWER,
-            unit="W",
-        )
-        for n, data_key in (
-            (1, DATA_KEY_MPPT1_POWER),
-            (2, DATA_KEY_MPPT2_POWER),
-            (3, DATA_KEY_MPPT3_POWER),
-            (4, DATA_KEY_MPPT4_POWER),
-        )
-    ]
-
-
-_SLOW_TIER_SPECS: list[_SensorSpec] = (
-    # Inverter device — rated power (RAW-ONLY).
-    [
-        _raw_spec(
-            "inverter",
-            "rated_power_raw",
-            "inverter_rated_power_raw",
-            DATA_KEY_RATED_POWER_RAW,
-        )
-    ]
-    # Inverter device — PV strings + MPPT powers.
-    + [
-        spec
-        for n in (1, 2, 3, 4)
-        for spec in _pv_string_specs(n)
-    ]
-    + _mppt_power_specs()
-    # Inverter device — per-phase V/I/freq/power (all phases; S/T stay 0).
-    + [spec for ph in ("r", "s", "t") for spec in _phase_specs(ph)]
-    # Inverter device — load powers (RAW-ONLY).
-    + [
-        _raw_spec(
-            "inverter",
-            "load_backup_power_raw",
-            "inverter_load_backup_power_raw",
-            DATA_KEY_LOAD_BACKUP_RAW,
-        ),
-        _raw_spec(
-            "inverter",
-            "load_total_power_raw",
-            "inverter_load_total_power_raw",
-            DATA_KEY_LOAD_TOTAL_RAW,
-        ),
-    ]
-    # Meter device — energy totals (float32) + powers + V/I.
-    + [
-        _SensorSpec(
-            "meter",
-            "energy_sell",
-            "meter_energy_sell",
-            DATA_KEY_METER_ENERGY_SELL,
-            device_class=SensorDeviceClass.ENERGY,
-            unit="kWh",
-            precision=1,
-            state_class=SensorStateClass.TOTAL_INCREASING,
-        ),
-        _SensorSpec(
-            "meter",
-            "energy_buy",
-            "meter_energy_buy",
-            DATA_KEY_METER_ENERGY_BUY,
-            device_class=SensorDeviceClass.ENERGY,
-            unit="kWh",
-            precision=1,
-            state_class=SensorStateClass.TOTAL_INCREASING,
-        ),
-    ]
-    + _meter_power_specs()
-    + _meter_vi_specs()
-    # Battery device — BMS detail.
-    + [
-        _SensorSpec(
-            "battery",
-            "soh",
-            "battery_state_of_health",
-            DATA_KEY_BMS_SOH,
-            unit="%",
-        ),
-        _raw_spec(
-            "battery",
-            "bms_max_charge_current_raw",
-            "battery_bms_max_charge_current_raw",
-            DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
-        ),
-        _raw_spec(
-            "battery",
-            "bms_max_discharge_current_raw",
-            "battery_bms_max_discharge_current_raw",
-            DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW,
-        ),
-        _raw_spec(
-            "battery",
-            "bms_rated_capacity_raw",
-            "battery_bms_rated_capacity_raw",
-            DATA_KEY_BMS_RATED_CAPACITY_RAW,
-        ),
-        _raw_spec(
-            "battery",
-            "bms_power_raw",
-            "battery_bms_power_raw",
-            DATA_KEY_BMS_POWER_RAW,
-        ),
-    ]
-)
+        return data.get(self.entity_description.data_key)

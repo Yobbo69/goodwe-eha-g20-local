@@ -10,6 +10,7 @@ unit-testable without HA or a Modbus transport.
 
 from __future__ import annotations
 
+import math
 import struct
 
 _UINT16_MAX = 0xFFFF
@@ -29,7 +30,7 @@ def _check_words(registers: list[int], expected: int) -> None:
 def int32_signed(registers: list[int]) -> int:
     """Decode a signed 32-bit value from two registers, high word first.
 
-    Two's complement: 0xFFFF_FDA8 -> -504. Used for the signed power
+    Two's complement: 0xFFFF_FE08 -> -504. Used for the signed power
     registers (battery power 35182, inverter power 35137, grid exchange
     35139).
     """
@@ -48,6 +49,17 @@ def uint32(registers: list[int]) -> int:
     """
     _check_words(registers, 2)
     return (registers[0] << 16) | registers[1]
+
+
+def uint16_scaled(registers: list[int], scale: float) -> float:
+    """Decode a single unsigned 16-bit register and apply a scale factor.
+
+    Used for U16 voltage, current, and frequency registers so a 0xFFFF
+    fill sentinel yields 65535 * scale instead of masquerading as a tiny
+    negative reading.
+    """
+    _check_words(registers, 1)
+    return registers[0] * scale
 
 
 def int16_scaled(registers: list[int], scale: float) -> float:
@@ -78,11 +90,16 @@ def float32(registers: list[int]) -> float:
     Meter energy totals (36015 sell / 36017 buy) are declared float in
     the official GoodWe EMS map ("Energy-Total-Sell/Buy", RO float, 2
     registers). Big-endian word order is the protocol's universal rule
-    ("Integer/Long/Floating: from high bit to low bits").
+    ("Integer/Long/Floating: from high bit to low bits"). Non-finite
+    payloads (e.g. the 0xFFFF_FFFF fill sentinel -> NaN) raise ValueError
+    so Home Assistant's numeric state validator is never tripped.
     """
     _check_words(registers, 2)
     raw = (registers[0] << 16) | registers[1]
-    return struct.unpack(">f", raw.to_bytes(4, "big"))[0]
+    value = struct.unpack(">f", raw.to_bytes(4, "big"))[0]
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite float32 payload: 0x{raw:08X} ({value})")
+    return value
 
 
 def raw_value(registers: list[int], signed: bool = False) -> int:
@@ -99,9 +116,7 @@ def raw_value(registers: list[int], signed: bool = False) -> int:
         raise ValueError(
             f"expected 1 or 2 register(s), got {len(registers)}"
         )
-    for word in registers:
-        if not 0 <= word <= _UINT16_MAX:
-            raise ValueError(f"register word out of uint16 range: {word}")
+    _check_words(registers, len(registers))
     if len(registers) == 1:
         raw = registers[0]
         limit = 0x8000

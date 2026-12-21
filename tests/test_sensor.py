@@ -2,18 +2,22 @@
 fake Modbus TCP dongle.
 
 Acceptance criteria covered here (ticket #1 identity, kept green through
-the ticket #2 amendment): a Battery device with the SOC sensor appears;
-SOC is plain integer percent; after 3 consecutive slow-tier read failures
-the entity goes unavailable (stale value never served as fresh) and
-recovers on a successful read; unloading shuts both tiers down. The full
-three-device / eight-entity shape is asserted in
-tests/test_sensor_platform.py.
+tickets #2 and #4): a Battery device with the SOC sensor appears; SOC is
+plain integer percent; after 3 consecutive slow-tier read failures the
+entity goes unavailable (stale value never served as fresh) and recovers
+on a successful read; slow-tier first-refresh failure does not block
+entry setup; CancelledError propagates; unloading shuts both tiers down.
 """
 
 from __future__ import annotations
 
+import asyncio
+import socket
+
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.goodwe_eha.const import (
@@ -24,47 +28,17 @@ from custom_components.goodwe_eha.const import (
     DOMAIN,
     MAX_CONSECUTIVE_FAILURES,
     SOC_ADDRESS,
+    WORK_MODE_ADDRESS,
 )
+from custom_components.goodwe_eha.coordinator import GoodWeSlowCoordinator
 
-BATTERY_MODEL = "GW9.0-BAT-D-G20"
+from .helpers import BATTERY_MODEL, setup_entry
+
 ENTITY_ID = "sensor.battery_state_of_charge"
 
 
-@pytest.fixture
-async def dongle():
-    from .test_coordinator import Dongle
-
-    d = Dongle()
-    await d.start()
-    yield d
-    await d.close()
-
-
-async def setup_entry(hass, dongle) -> MockConfigEntry:
-    """Add and set up a config entry pointed at the fake dongle."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=dongle.host,
-        data={
-            CONF_HOST: dongle.host,
-            CONF_PORT: dongle.port,
-            CONF_UNIT_ID: DEFAULT_UNIT_ID,
-        },
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return entry
-
-
 async def test_battery_device_with_soc_sensor_appears(hass, dongle):
-    """Setup creates a Battery device carrying the SOC sensor.
-
-    Adapted for ticket #2: the entry now carries eight entities across
-    three devices (Battery/Inverter/Meter); the full shape is asserted in
-    tests/test_sensor_platform.py. This test keeps the ticket-#1 identity
-    checks: the Battery device and the single SOC entity.
-    """
+    """Setup creates a Battery device carrying the SOC sensor."""
     entry = await setup_entry(hass, dongle)
 
     dev_reg = dr.async_get(hass)
@@ -77,13 +51,9 @@ async def test_battery_device_with_soc_sensor_appears(hass, dongle):
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    # Plain integer percent, matching the field-verified seed (49 %).
     assert state.state == "49"
     assert state.attributes["unit_of_measurement"] == "%"
     assert state.attributes["device_class"] == "battery"
-
-    # Exactly one SOC entity on the entry (re-tiered to slow, not duplicated).
-    from homeassistant.helpers import entity_registry as er
 
     ent_reg = er.async_get(hass)
     soc_entities = [
@@ -96,13 +66,7 @@ async def test_battery_device_with_soc_sensor_appears(hass, dongle):
 
 async def test_soc_sensor_unavailable_after_three_failures_never_stale(hass, dongle):
     """3 consecutive slow-tier read failures -> entity unavailable; last
-    value is not served as fresh; a successful read restores it.
-
-    Adapted for ticket #2: SOC rides the slow tier, and the fail-safe is
-    per tier — the failure is injected on the slow tier only (SOC register
-    removed so its exact-address read answers EXC2) while the fast tier
-    keeps working.
-    """
+    value is not served as fresh; a successful read restores it."""
     entry = await setup_entry(hass, dongle)
     runtime = entry.runtime_data
     assert hass.states.get(ENTITY_ID).state == "49"
@@ -112,26 +76,66 @@ async def test_soc_sensor_unavailable_after_three_failures_never_stale(hass, don
         await runtime.slow.async_refresh()
         await hass.async_block_till_done()
         if i < MAX_CONSECUTIVE_FAILURES - 1:
-            # Within the failure budget the last value still stands.
             assert hass.states.get(ENTITY_ID).state == "49"
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == "unavailable", (
         "stale SOC must never be served as fresh after the failure budget"
     )
-    # Per-tier fail-safe: the fast tier is untouched.
+    assert runtime.client.connected is True
+    await runtime.fast.async_refresh()
     assert runtime.fast.is_available is True
 
-    # Recovery: dongle answers again with a new value.
     dongle.slave.registers[SOC_ADDRESS] = 43
     await runtime.slow.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == "43"
 
 
+async def test_slow_tier_first_refresh_failure_does_not_block_setup(hass, dongle):
+    """A failing slow-tier first refresh still loads fast entities and recovers."""
+    saved_mode = dongle.slave.registers.pop(WORK_MODE_ADDRESS)
+    entry = await setup_entry(hass, dongle)
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.battery_power").state == "-504"
+    assert hass.states.get(ENTITY_ID).state == "unknown"
+
+    dongle.slave.registers[WORK_MODE_ADDRESS] = saved_mode
+    await entry.runtime_data.slow.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == "49"
+
+
+async def test_slow_tier_first_refresh_propagates_cancelled_error(
+    hass, dongle, monkeypatch
+):
+    """CancelledError during slow-tier first refresh propagates and cleans up."""
+    from custom_components.goodwe_eha import async_setup_entry
+
+    async def cancel_refresh(self):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(
+        GoodWeSlowCoordinator, "async_config_entry_first_refresh", cancel_refresh
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=dongle.host,
+        data={
+            CONF_HOST: dongle.host,
+            CONF_PORT: dongle.port,
+            CONF_UNIT_ID: DEFAULT_UNIT_ID,
+        },
+        state=ConfigEntryState.SETUP_IN_PROGRESS,
+    )
+    entry.add_to_hass(hass)
+    with pytest.raises(asyncio.CancelledError):
+        await async_setup_entry(hass, entry)
+    assert entry.runtime_data.client.connected is False
+
+
 async def test_unload_entry_shuts_down_coordinators_and_closes_client(hass, dongle):
-    """Unloading shuts down BOTH tier coordinators and closes the shared
-    Modbus client. Adapted for the ticket-#2 runtime-data holder."""
+    """Unloading shuts down BOTH tier coordinators and closes the shared client."""
     entry = await setup_entry(hass, dongle)
     runtime = entry.runtime_data
     client = runtime.client
@@ -147,10 +151,7 @@ async def test_unload_entry_shuts_down_coordinators_and_closes_client(hass, dong
 
 
 async def test_entry_setup_fails_when_dongle_unreachable(hass):
-    """Setup against an unreachable dongle raises ConfigEntryNotReady
-    (HA retries with backoff); no entity is created."""
-    import socket
-
+    """Setup against an unreachable dongle raises ConfigEntryNotReady."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -163,9 +164,6 @@ async def test_entry_setup_fails_when_dongle_unreachable(hass):
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-
-    assert entry.state is not None
-    from homeassistant.config_entries import ConfigEntryState
 
     assert entry.state in (ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR)
     assert hass.states.get(ENTITY_ID) is None

@@ -1,60 +1,48 @@
-"""RED: slow-tier read plan + decodes for the ticket #4 telemetry groups.
+"""Slow-tier read plan + decodes for the ticket #4 telemetry groups.
 
 Seam: GoodWeSlowCoordinator against the fake dongle (fake-slave level),
-the same seam ticket #2 established. Covers the ticket's acceptance
-criteria at this level:
+the same seam ticket #2 established. Covers:
 
 - All listed register groups exposed, decoded per the confirmed EMS map
   (official GoodWe "Modbus Protocol Hybrid" V1.2 PDF + voltrus.id
   transcription, CC BY 4.0; field-verified seeds 2026-12-21).
-- Exact-address FC03 batches only (ADR-0002): the read plan is a fixed
-  list of (address, count) pairs, no block walks, no FC04.
-- Cadence unchanged (~10 s, independently configurable); fast tier
-  untouched (its read plan and data keys stay exactly as ticket #2).
-- Fail-safe extends to the new reads: any new-group read failure
-  spends the slow tier's 3-failure budget like any other.
-
-Read plan under test (derived from address constants in const.py):
-  35001 x1   rated power (RAW-ONLY uint16)
-  35103 x16  PV strings + MPPT powers (35103..35118)
-  35121 x15  per-phase V/I/freq/power R/S/T (35121..35135)
-  35169 x4   load powers RAW-ONLY (35169..35172)
-  35187 x1   work mode (unchanged)
-  36015 x12  meter energy + power (36015..36026)
-  36052 x6   meter V/I (36052..36057)
-  37004 x5   BMS block (37004..37008: max currents RAW, SOC, SOH)
-  37076 x1   BMS rated capacity (RAW-ONLY)
-  37080 x2   BMS power (RAW-ONLY)
+- Exact-address FC03 batches only (ADR-0002): fixed list of (address, count)
+  pairs, no block walks, no FC04.
+- Cadence unchanged (~10 s, independently configurable); fast tier untouched.
+- Fail-safe extends to every new batch over a shared client without closing
+  the socket on register-level protocol errors.
+- Sentinel/anomaly guards: non-finite float32 (NaN), out-of-range BMS SOH,
+  and unsigned U16 0xFFFF decoding cleanly as 6553.5.
 """
 
 from __future__ import annotations
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.goodwe_eha.const import (
+    BATTERY_BLOCK_ADDRESS,
+    BATTERY_BLOCK_COUNT,
     BMS_BLOCK_ADDRESS,
     BMS_BLOCK_COUNT,
-    CONF_HOST,
-    CONF_PORT,
-    CONF_UNIT_ID,
+    BMS_SOH_ADDRESS,
     DEFAULT_UNIT_ID,
-    DOMAIN,
+    INVERTER_POWER_ADDRESS,
     LOAD_BLOCK_ADDRESS,
     LOAD_BLOCK_COUNT,
+    MAX_CONSECUTIVE_FAILURES,
     METER_BLOCK_ADDRESS,
     METER_BLOCK_COUNT,
+    METER_ENERGY_SELL_ADDRESS,
     METER_VI_BLOCK_ADDRESS,
     METER_VI_BLOCK_COUNT,
-    MAX_CONSECUTIVE_FAILURES,
     PER_PHASE_BLOCK_ADDRESS,
     PER_PHASE_BLOCK_COUNT,
+    PV1_VOLTAGE_ADDRESS,
     PV_BLOCK_ADDRESS,
     PV_BLOCK_COUNT,
+    PV_POWER_ADDRESS,
     RATED_POWER_ADDRESS,
     SLOW_SCAN_INTERVAL,
-    SOC_ADDRESS,
     WORK_MODE_ADDRESS,
 )
 from custom_components.goodwe_eha.coordinator import (
@@ -63,11 +51,11 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_BMS_POWER_RAW,
     DATA_KEY_BMS_RATED_CAPACITY_RAW,
     DATA_KEY_BMS_SOH,
-    DATA_KEY_BATTERY_POWER,
-    DATA_KEY_GRID_EXCHANGE,
-    DATA_KEY_INVERTER_POWER,
     DATA_KEY_LOAD_BACKUP_RAW,
     DATA_KEY_LOAD_TOTAL_RAW,
+    DATA_KEY_METER_CURRENT_R,
+    DATA_KEY_METER_CURRENT_S,
+    DATA_KEY_METER_CURRENT_T,
     DATA_KEY_METER_ENERGY_BUY,
     DATA_KEY_METER_ENERGY_SELL,
     DATA_KEY_METER_POWER_R,
@@ -75,6 +63,12 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_METER_POWER_T,
     DATA_KEY_METER_POWER_TOTAL,
     DATA_KEY_METER_VOLTAGE_R,
+    DATA_KEY_METER_VOLTAGE_S,
+    DATA_KEY_METER_VOLTAGE_T,
+    DATA_KEY_MPPT1_POWER,
+    DATA_KEY_MPPT2_POWER,
+    DATA_KEY_MPPT3_POWER,
+    DATA_KEY_MPPT4_POWER,
     DATA_KEY_PER_PHASE_CURRENT_R,
     DATA_KEY_PER_PHASE_CURRENT_S,
     DATA_KEY_PER_PHASE_CURRENT_T,
@@ -95,18 +89,12 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_PV3_VOLTAGE,
     DATA_KEY_PV4_CURRENT,
     DATA_KEY_PV4_VOLTAGE,
-    DATA_KEY_MPPT1_POWER,
-    DATA_KEY_MPPT2_POWER,
-    DATA_KEY_MPPT3_POWER,
-    DATA_KEY_MPPT4_POWER,
     DATA_KEY_RATED_POWER_RAW,
     DATA_KEY_SOC,
     DATA_KEY_WORK_MODE,
     GoodWeFastCoordinator,
     GoodWeSlowCoordinator,
 )
-
-from .test_coordinator import Dongle
 
 EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, RATED_POWER_ADDRESS, 1),  # 35001 raw
@@ -121,17 +109,7 @@ EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, 37080, 2),  # BMS power raw
 ]
 
-# The fake slave's default seed (FIELD_VERIFIED_REGISTERS) already
-# carries the ticket #4 field-verified values for every read-plan
-# address (2026-12-21 probe: PV1 89.6 V / 4.3 A, PV2 343.8 V / 4.7 A;
-# MPPT 400/1659/543/0 W; per-phase R 242.5 V / 49.97 Hz, S/T zero;
-# meter total 0..79 W, meter R 244.0 V / 1.1 A; energy totals 0.0/0.0;
-# BMS SOH 100, max currents raw 471/489, capacity raw 942, BMS power
-# raw FFFFF996; loads raw 891/137; rated power raw 16384).
-#
-# A few addresses have no recorded field observation (R-phase
-# current/power); the seed keeps them 0. These plausible non-zero
-# overrides exercise the offset decodes without claiming field data.
+# Plausible non-zero overrides for R-phase current/power (no morning observation).
 PLAUSIBLE_R_PHASE_OVERRIDES: dict[int, int] = {
     35122: 80,  # R phase current 8.0 A (x0.1)
     35124: 0x0000,  # R phase power 1945 W, high word
@@ -139,35 +117,14 @@ PLAUSIBLE_R_PHASE_OVERRIDES: dict[int, int] = {
 }
 
 
-@pytest.fixture
-async def dongle():
-    d = Dongle()
-    await d.start()
-    yield d
-    await d.close()
-
-
-def _entry(dongle) -> MockConfigEntry:
-    return MockConfigEntry(
-        domain=DOMAIN,
-        data={
-            CONF_HOST: dongle.host,
-            CONF_PORT: dongle.port,
-            CONF_UNIT_ID: DEFAULT_UNIT_ID,
-        },
-        state=ConfigEntryState.SETUP_IN_PROGRESS,
-    )
-
-
-def _seeded_slow(dongle, hass) -> GoodWeSlowCoordinator:
-    """Slow coordinator over a slave seeded with the ticket #4 fields.
-
-    The default fake-slave seed already covers the read plan; the R-phase
-    overrides exercise non-zero current/power offsets.
-    """
+def _seeded_slow(dongle, hass, client=None, *, owns_client=True) -> GoodWeSlowCoordinator:
+    """Slow coordinator over a slave seeded with the ticket #4 fields."""
     dongle.slave.registers.update(PLAUSIBLE_R_PHASE_OVERRIDES)
     return GoodWeSlowCoordinator(
-        hass, dongle.client(), config_entry=_entry(dongle)
+        hass,
+        client if client is not None else dongle.client(),
+        config_entry=dongle.entry(),
+        owns_client=owns_client,
     )
 
 
@@ -192,15 +149,8 @@ class TestSlowTierReadPlan:
 
     async def test_fast_tier_read_plan_untouched(self, dongle, hass):
         """Ticket #4 does not touch the fast tier: same three batches."""
-        from custom_components.goodwe_eha.const import (
-            BATTERY_BLOCK_ADDRESS,
-            BATTERY_BLOCK_COUNT,
-            INVERTER_POWER_ADDRESS,
-            PV_POWER_ADDRESS,
-        )
-
         coord = GoodWeFastCoordinator(
-            hass, dongle.client(), config_entry=_entry(dongle)
+            hass, dongle.client(), config_entry=dongle.entry()
         )
         try:
             await coord.async_config_entry_first_refresh()
@@ -236,6 +186,16 @@ class TestSlowTierDecodes:
         finally:
             await coord.async_shutdown()
 
+    async def test_u16_sentinel_stays_positive(self, dongle, hass):
+        """0xFFFF on a U16 scaled register decodes as 6553.5, not -0.1."""
+        dongle.slave.registers[PV1_VOLTAGE_ADDRESS] = 0xFFFF
+        coord = _seeded_slow(dongle, hass)
+        try:
+            await coord.async_config_entry_first_refresh()
+            assert coord.data[DATA_KEY_PV1_VOLTAGE] == pytest.approx(6553.5)
+        finally:
+            await coord.async_shutdown()
+
     async def test_per_phase_values(self, dongle, hass):
         coord = _seeded_slow(dongle, hass)
         try:
@@ -245,7 +205,6 @@ class TestSlowTierDecodes:
             assert data[DATA_KEY_PER_PHASE_CURRENT_R] == pytest.approx(8.0)
             assert data[DATA_KEY_PER_PHASE_FREQUENCY_R] == pytest.approx(49.97)
             assert data[DATA_KEY_PER_PHASE_POWER_R] == 1945
-            # Single-phase install: S/T entities exist and read 0.
             assert data[DATA_KEY_PER_PHASE_VOLTAGE_S] == 0.0
             assert data[DATA_KEY_PER_PHASE_CURRENT_S] == 0.0
             assert data[DATA_KEY_PER_PHASE_FREQUENCY_S] == 0.0
@@ -262,7 +221,6 @@ class TestSlowTierDecodes:
         try:
             await coord.async_config_entry_first_refresh()
             data = coord.data
-            # RAW-ONLY: raw integers 891 / 137, no scaling applied.
             assert data[DATA_KEY_LOAD_BACKUP_RAW] == 891
             assert data[DATA_KEY_LOAD_TOTAL_RAW] == 137
         finally:
@@ -281,9 +239,6 @@ class TestSlowTierDecodes:
         try:
             await coord.async_config_entry_first_refresh()
             data = coord.data
-            # Energy totals: float32 decode of the seeded 0.0 words.
-            # ANOMALY (field 2026-12-21): observed 0.0/0.0 and NOT
-            # accumulating — flagged in the entity description.
             assert data[DATA_KEY_METER_ENERGY_SELL] == 0.0
             assert data[DATA_KEY_METER_ENERGY_BUY] == 0.0
             assert data[DATA_KEY_METER_POWER_TOTAL] == 79
@@ -291,6 +246,11 @@ class TestSlowTierDecodes:
             assert data[DATA_KEY_METER_POWER_S] == 0
             assert data[DATA_KEY_METER_POWER_T] == 0
             assert data[DATA_KEY_METER_VOLTAGE_R] == pytest.approx(244.0)
+            assert data[DATA_KEY_METER_VOLTAGE_S] == pytest.approx(0.0)
+            assert data[DATA_KEY_METER_VOLTAGE_T] == pytest.approx(0.0)
+            assert data[DATA_KEY_METER_CURRENT_R] == pytest.approx(1.1)
+            assert data[DATA_KEY_METER_CURRENT_S] == pytest.approx(0.0)
+            assert data[DATA_KEY_METER_CURRENT_T] == pytest.approx(0.0)
         finally:
             await coord.async_shutdown()
 
@@ -300,13 +260,9 @@ class TestSlowTierDecodes:
             await coord.async_config_entry_first_refresh()
             data = coord.data
             assert data[DATA_KEY_BMS_SOH] == 100
-            # RAW-ONLY: observed 471/489; x0.1 plausible but unconfirmed.
             assert data[DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW] == 471
             assert data[DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW] == 489
-            # RAW-ONLY: observed 942; 9.42 vs 94.2 kWh unresolved.
             assert data[DATA_KEY_BMS_RATED_CAPACITY_RAW] == 942
-            # RAW-ONLY: observed FFFFF996; signed reading -1642 W
-            # plausible but the official map says U32 — unconfirmed.
             assert data[DATA_KEY_BMS_POWER_RAW] == 0xFFFF_F996
         finally:
             await coord.async_shutdown()
@@ -342,19 +298,18 @@ class TestSlowTierFailSafeExtended:
     async def test_any_group_failure_spends_budget(
         self, dongle, hass, break_addr
     ):
-        """Removing one group's registers makes every cycle fail; after 3
-        consecutive failures the slow tier is unavailable and serves
-        nothing stale — while the fast tier keeps working."""
-        coord = _seeded_slow(dongle, hass)
+        """Removing one group's registers makes slow unavailable without
+        closing the shared client or disturbing the fast tier."""
+        shared = dongle.client()
+        coord = _seeded_slow(dongle, hass, client=shared, owns_client=False)
         fast = GoodWeFastCoordinator(
-            hass, dongle.client(), config_entry=_entry(dongle)
+            hass, shared, config_entry=dongle.entry(), owns_client=False
         )
         try:
             await coord.async_config_entry_first_refresh()
             await fast.async_config_entry_first_refresh()
             assert coord.is_available is True
 
-            # Remove every register the broken group's batch touches.
             count = next(
                 c for u, a, c in EXPECTED_READ_PLAN if a == break_addr
             )
@@ -365,12 +320,48 @@ class TestSlowTierFailSafeExtended:
                 await coord.async_refresh()
             assert coord.is_available is False
             assert coord.serveable_data is None
-            # Fast tier untouched.
+            assert shared.connected is True
+
+            await fast.async_refresh()
             assert fast.is_available is True
             assert fast.serveable_data is not None
         finally:
             await coord.async_shutdown()
             await fast.async_shutdown()
+            await shared.close()
+
+    async def test_non_finite_float32_trips_fail_safe(self, dongle, hass):
+        """0xFFFF_FFFF (NaN) on meter energy totals trips slow fail-safe."""
+        shared = dongle.client()
+        coord = _seeded_slow(dongle, hass, client=shared, owns_client=False)
+        try:
+            await coord.async_config_entry_first_refresh()
+            dongle.slave.registers[METER_ENERGY_SELL_ADDRESS] = 0xFFFF
+            dongle.slave.registers[METER_ENERGY_SELL_ADDRESS + 1] = 0xFFFF
+            for _ in range(MAX_CONSECUTIVE_FAILURES):
+                await coord.async_refresh()
+            assert coord.is_available is False
+            assert coord.serveable_data is None
+            assert shared.connected is True
+        finally:
+            await coord.async_shutdown()
+            await shared.close()
+
+    async def test_out_of_range_soh_trips_fail_safe(self, dongle, hass):
+        """0xFFFF sentinel on BMS SOH trips slow fail-safe."""
+        shared = dongle.client()
+        coord = _seeded_slow(dongle, hass, client=shared, owns_client=False)
+        try:
+            await coord.async_config_entry_first_refresh()
+            dongle.slave.registers[BMS_SOH_ADDRESS] = 0xFFFF
+            for _ in range(MAX_CONSECUTIVE_FAILURES):
+                await coord.async_refresh()
+            assert coord.is_available is False
+            assert coord.serveable_data is None
+            assert shared.connected is True
+        finally:
+            await coord.async_shutdown()
+            await shared.close()
 
     async def test_new_group_recovery_restores_availability(
         self, dongle, hass
@@ -380,12 +371,12 @@ class TestSlowTierFailSafeExtended:
         coord = _seeded_slow(dongle, hass)
         try:
             await coord.async_config_entry_first_refresh()
-            dongle.slave.registers.pop(PV_BLOCK_ADDRESS + 5)  # break one
+            dongle.slave.registers.pop(PV_BLOCK_ADDRESS + 5)
             for _ in range(MAX_CONSECUTIVE_FAILURES):
                 await coord.async_refresh()
             assert coord.is_available is False
 
-            dongle.slave.registers[PV_BLOCK_ADDRESS + 5] = 0  # heal
+            dongle.slave.registers[PV_BLOCK_ADDRESS + 5] = 0
             await coord.async_refresh()
             assert coord.is_available is True
             assert coord.data[DATA_KEY_PV1_VOLTAGE] == pytest.approx(89.6)
