@@ -16,6 +16,7 @@ from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.core import callback
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -106,6 +107,18 @@ class GoodWeEhaCoordinator(DataUpdateCoordinator):
         """Stop the reconnect loop and close the transport."""
         self._cancel_reconnect()
         await self._client.close()
+
+    @callback
+    def _async_refresh_finished(self) -> None:
+        """Notify listeners once the failure budget is spent.
+
+        DataUpdateCoordinator skips listener notification when both the
+        previous and current update failed. Without this, the transition
+        into "unavailable" (3rd consecutive failure) would never reach the
+        entities and the last good value would keep being served.
+        """
+        if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+            self.async_update_listeners()
 
     def _schedule_reconnect(self) -> None:
         """Tear the connection down and reconnect with exponential backoff."""

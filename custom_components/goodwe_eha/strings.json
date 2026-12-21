@@ -15,6 +15,13 @@
       "already_configured": "This dongle is already configured."
     }
   },
+  "entity": {
+    "sensor": {
+      "battery_soc": {
+        "name": "State of Charge"
+      }
+    }
+  },
   "exceptions": {
     "cannot_connect": {
       "message": "The dongle did not answer on Modbus TCP. Check the IP, that Modbus TCP is enabled on the dongle, and that you are on the right VLAN."
