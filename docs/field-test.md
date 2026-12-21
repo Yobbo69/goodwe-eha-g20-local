@@ -68,9 +68,12 @@ are user/release-gate actions.
 - HA server: 2026.12.x (check: Settings → System → Info, or the footer).
 - The GoodWe dongle is reachable from the HA server on the LAN (Modbus TCP,
   port 502) and has a DHCP reservation (its IP must not drift).
-- Python environment note: the integration requires `pymodbus>=3.16.3`
-  (manifest `requirements`); HA installs manifest requirements into its own
-  environment automatically on first setup (§4.3 verifies the result).
+- Python environment note: the manifest requires `pymodbus>=3.11.2`. HA
+  core 2026.12 pins `pymodbus==3.13.1` in its `package_constraints.txt`
+  ("This ensures all use the same version"), so the server runs **3.13.1**;
+  the dev harness tests against **3.16.3**. HA installs/uses manifest
+  requirements from its own environment automatically on first setup
+  (§4.3 verifies the result on the server).
 
 ---
 
@@ -123,8 +126,13 @@ Checks (each one is a pass/fail item):
 
 - [ ] **3.1 Defaults pre-filled:** the form shows `port` = **502** and
       `unit_id` = **247** already filled; `host` is empty and required.
+      Bounds are enforced by the form: port 1–65535, unit id 1–247
+      (out-of-range input is rejected on the form, not by the dongle).
+      The host is stripped/lower-cased for the unique id (one dongle = one
+      entry).
 - [ ] **3.2 Unreachable host is rejected with the exact error string:**
-      enter a bogus host (e.g. `192.0.2.1`), submit. Expect the base error:
+      enter a bogus host (e.g. `192.0.2.1`), submit. Expect the error
+      (`config.error.cannot_connect`):
       *"The dongle did not answer on Modbus TCP. Check the IP, that Modbus
       TCP is enabled on the dongle, and that you are on the right VLAN."*
       (The flow performs one real FC03 read of the SOC register through the
@@ -144,15 +152,16 @@ Checks (each one is a pass/fail item):
       `%`, device class battery).
 - [ ] **4.2 ~2 s cadence:** the fast-tier coordinator polls every 2 s
       (`FAST_SCAN_INTERVAL = 2`). Two ways to observe:
-      - *Live change latency:* watch the sensor during a charge/discharge
-        transition — the state should move within ~2 s of the real change.
-      - *Deterministic log cadence:* Settings → System → Logs, filter
-        `custom_components.goodwe_eha`, then unplug the dongle's LAN cable
-        (see 4.4). The `dongle read failed (N consecutive): …` warnings
-        appear once per ~2 s poll cycle — ~15 warnings in 30 s confirms the
-        cadence.
-- [ ] **4.3 pymodbus ≥ 3.16.3 on the server:** the manifest requires
-      `pymodbus>=3.16.3`; HA installs/uses it from its own environment.
+      - *Live change latency (primary):* watch the sensor during a
+        charge/discharge transition — the state should move within ~2 s of
+        the real change.
+      - *Failure-warning cadence (secondary):* unplug the dongle's LAN
+        cable (see 4.4). The first `dongle read failed (N consecutive): …`
+        warnings appear once per ~2 s poll cycle (N = 1, 2, 3 roughly 2 s
+        apart) before the backoff schedule takes over.
+- [ ] **4.3 pymodbus version on the server:** the manifest requires
+      `pymodbus>=3.11.2`; HA core 2026.12 pins `pymodbus==3.13.1`
+      (`package_constraints.txt`), so **expect 3.13.1** on the server.
       Check the installed version in Home Assistant's Python environment:
       - Container install:
         `docker exec homeassistant python -c "import importlib.metadata as m; print(m.version('pymodbus'))"`
@@ -160,28 +169,40 @@ Checks (each one is a pass/fail item):
         `<venv>/bin/python -c "import importlib.metadata as m; print(m.version('pymodbus'))"`
       - HAOS: run the same one-liner with core's Python from a host shell
         with access to the core environment.
-      Expect **3.16.3 or newer**. If it is older/missing, restart HA so HA
-      re-processes manifest requirements, and re-check. (Behavioral floor:
-      if the requirement could not be satisfied, the config flow in §3 would
-      have failed to set up.)
+      Expect **≥ 3.11.2** (normally exactly 3.13.1 on HA 2026.12). If it is
+      older/missing, restart HA so HA re-processes manifest requirements,
+      and re-check. Note: the dev harness tests against 3.16.3, so the
+      server's 3.13.1 is the version this field test actually exercises —
+      checks 3.x and the soak double as its compatibility proof. (Behavioral
+      floor: if the requirement could not be satisfied, the config flow in
+      §3 would have failed to set up.)
 - [ ] **4.4 Fail-safe (never stale-as-fresh):** with the integration running,
       unplug the dongle's LAN cable. Expect:
-      - warnings in the log each cycle (`consecutive` counter rising);
-      - after **3 consecutive failures** the sensor goes **unavailable**
-        (≈5 s if the dongle resets the connection, up to ~25 s if reads
-        time out silently — 3 s timeout per read);
-      - the log shows `reconnecting to dongle in 5.0s` (debug level) with
-        exponential backoff 5 → 10 → 20 → 40 → 60 s (capped).
-      Replug the cable. Expect `reconnected to dongle` and the sensor
-      returning to available with a fresh value within one backoff window
-      (≤60 s), and the last *stale* value never being served as fresh while
-      unavailable.
+      - a `dongle read failed (N consecutive): …` warning each ~2 s cycle
+        (counter rising 1 → 2 → 3);
+      - after the **3rd consecutive failure** the client is closed, the
+        sensor goes **unavailable**, and the log shows
+        `dongle unavailable; next reconnect attempt in 5.0s` (debug level);
+        the listener notification fires exactly once on that transition.
+        Timing: ≈5–10 s after the pull (read timeout 2 s, no client
+        retries, 2 s poll interval);
+      - retries then follow the coordinator backoff via
+        `UpdateFailed(retry_after=…)`: next attempt ≈+5 s, then +10 s, +20 s,
+        +40 s, +60 s (capped) — while the dongle stays down.
+      Replug the cable. Expect the next scheduled attempt to reconnect and
+      the sensor to return to available with a fresh value within one
+      backoff window (≤60 s); the last *stale* value is never served as
+      fresh while unavailable (`serveable_data` is None).
 
 ## 5. Plausibility ranges
 
 - [ ] **SOC:** `sensor.battery_state_of_charge` stays within **0–100 %** at
-      all times; no `NaN`/`unknown` flicker during normal operation.
-      Reference observation: the last live probe read **92 %** on
+      all times; no `NaN`/`unknown` flicker during normal operation. The
+      coordinator itself validates the decoded value against 0–100 and
+      treats an out-of-range reading as a read failure (→ unavailable after
+      3 consecutive), so a bogus decode cannot silently flow through — a
+      `SOC @37007 out of range` warning in the logs is a hard stop, not a
+      blip. Reference observation: the last live probe read **92 %** on
       **2026-12-21** (decimal address 37007, FC03, plain integer percent).
 - [ ] **Powers within nameplate limits:** applies once ticket #2's power
       entities land (out of scope for ticket #3). Reference nameplate:
@@ -222,6 +243,9 @@ Checks (each one is a pass/fail item):
   avoids that extra step.
 - **`v0.1.0` (no suffix) is reserved** for ticket #6's release gate — the
   first stable release should match the manifest `version` (`0.1.0`).
+- Put the first `v0.1.0-dev.1` on the current tip of `integration` (after
+  the ticket #1 review fixes, `be89f86` or later) so the field test runs
+  against reviewed code.
 
 ### 7.2 Update test steps **[USER]**
 
@@ -305,7 +329,9 @@ into `/config/custom_components/`, restart HA):
   (`version_to_download`, `can_download`, release/prerelease handling,
   `async_post_installation` restart semantics in
   `repositories/integration.py`).
-- Home Assistant core @2026.12.0: `homeassistant/components/marketplace/strings.json`
+- Home Assistant core @2026.12.0: `homeassistant/package_constraints.txt`
+  (`pymodbus==3.13.1` pin — "This ensures all use the same version"),
+  `homeassistant/components/marketplace/strings.json`
   (GitHub connection "only reads public information"),
   `marketplace/websocket/repositories.py` (`marketplace/repositories/add` —
   URL + category only, no token field), `script/hassfest/manifest.py` +
