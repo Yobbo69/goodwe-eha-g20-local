@@ -141,8 +141,8 @@
       "inverter_phase_t_power": {
         "name": "Phase T Power"
       },
-      "inverter_load_backup_power_raw": {
-        "name": "Load Backup Power (Raw)"
+      "inverter_load_backup_power": {
+        "name": "Load Backup Power"
       },
       "inverter_load_total_power_raw": {
         "name": "Load Total Power (Raw)"
@@ -195,8 +195,8 @@
       "battery_bms_rated_capacity_raw": {
         "name": "BMS Rated Capacity (Raw)"
       },
-      "battery_bms_power_raw": {
-        "name": "BMS Power (Raw)"
+      "battery_bms_power": {
+        "name": "BMS Power"
       },
       "inverter_ems_mode_a": {
         "name": "EMS Mode A"

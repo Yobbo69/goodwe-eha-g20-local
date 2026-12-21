@@ -148,7 +148,7 @@ from .coordinator import (
     DATA_KEY_BATTERY_POWER,
     DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
     DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW,
-    DATA_KEY_BMS_POWER_RAW,
+    DATA_KEY_BMS_POWER,
     DATA_KEY_BMS_RATED_CAPACITY_RAW,
     DATA_KEY_BMS_SOH,
     DATA_KEY_EMS_FALLBACK_MODE,
@@ -164,7 +164,7 @@ from .coordinator import (
     DATA_KEY_FAST_CHARGE_STOP_SOC,
     DATA_KEY_GRID_EXCHANGE,
     DATA_KEY_INVERTER_POWER,
-    DATA_KEY_LOAD_BACKUP_RAW,
+    DATA_KEY_LOAD_BACKUP_POWER,
     DATA_KEY_LOAD_TOTAL_RAW,
     DATA_KEY_METER_CURRENT_R,
     DATA_KEY_METER_CURRENT_S,
@@ -547,13 +547,22 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
     *(desc for n in (1, 2, 3, 4) for desc in _pv_string_descriptions(n)),
     *_mppt_power_descriptions(),
     *(desc for ph in ("r", "s", "t") for desc in _phase_descriptions(ph)),
-    _raw_desc(
-        "inverter",
-        "load_backup_power_raw",
-        "inverter_load_backup_power_raw",
-        DATA_KEY_LOAD_BACKUP_RAW,
-        BACKUP_LOAD_POWER_ADDRESS,
-        "Raw-only: official int32 W contradicts morning power balance; unconfirmed pending charging-window check.",
+    GoodWeSensorEntityDescription(
+        key="load_backup_power",
+        translation_key="inverter_load_backup_power",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_LOAD_BACKUP_POWER,
+        register=BACKUP_LOAD_POWER_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        note=(
+            "Promoted from raw-only 2026-12-22: x1 W confirmed by "
+            "two-state field evidence (tracks house load in discharge "
+            "and charge states). The map label 'backup load' may be a "
+            "misnomer — 35171 'total load' never tracked anything."
+        ),
     ),
     _raw_desc(
         "inverter",
@@ -760,13 +769,22 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         BMS_RATED_CAPACITY_ADDRESS,
         "Raw-only: official 0.1 kWh contradicts datasheet and reading drifted (942 vs 9420); unresolved.",
     ),
-    _raw_desc(
-        "battery",
-        "bms_power_raw",
-        "battery_bms_power_raw",
-        DATA_KEY_BMS_POWER_RAW,
-        BMS_POWER_ADDRESS,
-        "Raw-only: official U32 W kept; earlier signed reading contradicted map type; unconfirmed.",
+    GoodWeSensorEntityDescription(
+        key="bms_power",
+        translation_key="battery_bms_power",
+        tier="slow",
+        role="battery",
+        data_key=DATA_KEY_BMS_POWER,
+        register=BMS_POWER_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        note=(
+            "Promoted from raw-only 2026-12-22: S32 W confirmed by "
+            "two-state field evidence (negative = charge, tracks "
+            "battery power). The official map's U32 label is wrong "
+            "for semantics (two's complement)."
+        ),
     ),
     # --- Battery config/status (ticket #5, read-only, slow tier) ---------
     _raw_desc(
