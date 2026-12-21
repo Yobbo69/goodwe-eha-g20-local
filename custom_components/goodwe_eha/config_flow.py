@@ -1,9 +1,10 @@
 """Config flow for the GoodWe EHA G20 local Modbus integration.
 
-On submit, the dongle is verified to answer on Modbus TCP (one exact-
-address FC03 read through the same pymodbus client path the coordinator
-uses) before the entry is accepted. Unit id and port default per
-convention (247 / 502).
+On submit (initial setup and reconfigure), the dongle is verified to
+answer on Modbus TCP with an in-range SOC reading through the same
+pymodbus client path the coordinator uses before the entry is accepted.
+Unit id and port default per convention (247 / 502). An options flow
+exposes the independent fast/slow polling intervals.
 """
 
 from __future__ import annotations
@@ -11,16 +12,32 @@ from __future__ import annotations
 from typing import Any
 
 import probatio
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
+from homeassistant.core import callback
 
 from .const import (
+    CONF_FAST_SCAN_INTERVAL,
     CONF_HOST,
     CONF_PORT,
+    CONF_SLOW_SCAN_INTERVAL,
     CONF_UNIT_ID,
     DEFAULT_PORT,
     DEFAULT_UNIT_ID,
     DOMAIN,
+    FAST_SCAN_INTERVAL,
+    FAST_SCAN_INTERVAL_MAX,
+    FAST_SCAN_INTERVAL_MIN,
+    SLOW_SCAN_INTERVAL,
+    SLOW_SCAN_INTERVAL_MAX,
+    SLOW_SCAN_INTERVAL_MIN,
     SOC_ADDRESS,
+    SOC_MAX_PERCENT,
+    SOC_MIN_PERCENT,
 )
 from .modbus import GoodWeModbusClient, GoodWeModbusError
 
@@ -56,12 +73,50 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of host, port, or unit id without losing history."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            normalized = {**user_input, CONF_HOST: host}
+            if host.lower() != entry.unique_id:
+                await self.async_set_unique_id(host.lower())
+                self._abort_if_unique_id_configured()
+
+            if not await self._async_dongle_answers(normalized):
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    unique_id=host.lower(),
+                    title=f"GoodWe EHA G20 ({host})",
+                    data=normalized,
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                self._schema(), user_input or entry.data
+            ),
+            errors=errors,
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowWithReload:
+        """Return the options flow handler for polling intervals."""
+        del config_entry
+        return GoodWeEhaOptionsFlow()
+
     async def _async_dongle_answers(self, user_input: dict[str, Any]) -> bool:
-        """Verify the dongle answers on Modbus TCP with a real FC03 read.
+        """Verify the dongle answers on Modbus TCP with a valid FC03 SOC read.
 
         Connect-level success alone is not enough: a TCP port can be open
-        while nothing speaks Modbus. One exact-address read of the SOC
-        register proves the full path (transport + addressing) works.
+        while nothing speaks Modbus, or a non-GoodWe device may return an
+        out-of-range sentinel such as 0xFFFF.
         """
         client = GoodWeModbusClient(
             user_input[CONF_HOST],
@@ -71,8 +126,8 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             if not await client.connect():
                 return False
-            await client.read_holding_registers(SOC_ADDRESS, 1)
-            return True
+            regs = await client.read_holding_registers(SOC_ADDRESS, 1)
+            return SOC_MIN_PERCENT <= regs[0] <= SOC_MAX_PERCENT
         except GoodWeModbusError:
             return False
         finally:
@@ -93,3 +148,41 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
             }
         )
+
+
+class GoodWeEhaOptionsFlow(OptionsFlowWithReload):
+    """Options flow for independent fast and slow polling intervals."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure fast-tier and slow-tier poll intervals in seconds."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        options = self.config_entry.options
+        schema = probatio.Schema(
+            {
+                probatio.Optional(
+                    CONF_FAST_SCAN_INTERVAL,
+                    default=options.get(CONF_FAST_SCAN_INTERVAL, FAST_SCAN_INTERVAL),
+                ): probatio.All(
+                    probatio.Coerce(int),
+                    probatio.Range(
+                        min=FAST_SCAN_INTERVAL_MIN,
+                        max=FAST_SCAN_INTERVAL_MAX,
+                    ),
+                ),
+                probatio.Optional(
+                    CONF_SLOW_SCAN_INTERVAL,
+                    default=options.get(CONF_SLOW_SCAN_INTERVAL, SLOW_SCAN_INTERVAL),
+                ): probatio.All(
+                    probatio.Coerce(int),
+                    probatio.Range(
+                        min=SLOW_SCAN_INTERVAL_MIN,
+                        max=SLOW_SCAN_INTERVAL_MAX,
+                    ),
+                ),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)
