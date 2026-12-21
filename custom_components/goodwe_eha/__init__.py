@@ -5,19 +5,25 @@ GoodWe dongle. No cloud, no SEMS API. See docs/adr/ for design decisions,
 docs/registers.md for the register map, and GLOSSARY.md for domain
 language.
 
-Two-tier polling (tickets #2 and #4, configurable via the options flow):
+Three-tier polling (tickets #2, #4 and #5, configurable via the options
+flow):
 - fast tier (~2 s default): second-scale-changing power-flow values —
   battery power/current/mode, PV power, inverter power, grid exchange;
 - slow tier (~10 s default): state of charge (SOC), inverter work mode,
-  and the 44 ticket #4 telemetry entities (PV strings + MPPT powers,
+  the 44 ticket #4 telemetry entities (PV strings + MPPT powers,
   per-phase V/I/freq/power, load powers raw-only, meter energy/power/V/I,
-  BMS SOH + raw-only detail).
+  BMS SOH + raw-only detail), and the ticket #5 read-only config/status
+  sensors;
+- diagnostic tier (ticket #5, slow cadence): the 35 undocumented-region
+  addresses that moved during the 2026-12-21 multi-sample scan, exposed
+  as DIAGNOSTIC-category entities that are disabled by default.
 
-Both tiers share ONE Modbus TCP client (single connection to the dongle;
+All tiers share ONE Modbus TCP client (single connection to the dongle;
 the client serializes reads). Fail-safe per tier: 3 consecutive read
 failures make that tier's entities unavailable and back off; only
 transport errors close the shared socket. Stale values are never served
-as fresh.
+as fresh. The diagnostic tier's failure budget is isolated from the
+slow tier so undocumented-region drift never blanks core telemetry.
 
 Read-only: no writable entities, no writes to the device.
 """
@@ -41,6 +47,7 @@ from .const import (
     SLOW_SCAN_INTERVAL,
 )
 from .coordinator import (
+    GoodWeDiagnosticCoordinator,
     GoodWeEhaConfigEntry,
     GoodWeEhaRuntimeData,
     GoodWeFastCoordinator,
@@ -78,6 +85,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
             scan_interval=slow_interval,
             owns_client=False,
         ),
+        diagnostic=GoodWeDiagnosticCoordinator(
+            hass,
+            client,
+            config_entry=entry,
+            scan_interval=slow_interval,
+            owns_client=False,
+        ),
     )
     entry.runtime_data = runtime
 
@@ -107,6 +121,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
         )
     except Exception:
         _LOGGER.warning("slow-tier first refresh failed unexpectedly", exc_info=True)
+    except BaseException:
+        await runtime.async_shutdown()
+        raise
+
+    try:
+        # Same for the diagnostic tier (ticket #5): undocumented-region
+        # reads never gate setup — its entities are disabled by default
+        # and populate on the next poll.
+        await runtime.diagnostic.async_config_entry_first_refresh()
+    except ConfigEntryNotReady:
+        _LOGGER.warning(
+            "diagnostic-tier first refresh failed; entities will populate "
+            "on the next poll"
+        )
+    except Exception:
+        _LOGGER.warning(
+            "diagnostic-tier first refresh failed unexpectedly", exc_info=True
+        )
     except BaseException:
         await runtime.async_shutdown()
         raise
