@@ -7,13 +7,20 @@ no block walks, FC04 dead).
 
 Slow tier (~10 s, independently configurable, ``GoodWeSlowCoordinator``):
 state of charge (re-tiered from fast by the ticket #2 amendment — SOC
-moves on the order of percent per minute) and inverter work mode. This
-tier is the mechanism tickets #4/#5 will fill.
+moves on the order of percent per minute), inverter work mode, and the
+ticket #4 telemetry groups (PV strings/MPPT, per-phase, loads, meter
+detail, BMS detail). Note for ticket #5: undocumented diagnostic regions
+(48901–49014, 60001–60255) should be isolated from this tier's failure
+budget (e.g., separate coordinator or per-batch isolation) so firmware
+drift in unverified regions never blanks core telemetry or SOC.
 
 Fail-safe (per tier): after ``MAX_CONSECUTIVE_FAILURES`` (3) consecutive
-read failures the tier goes unavailable and reconnects with backoff.
-Stale values are never served as fresh — ``serveable_data`` is None
-while unavailable. Each tier keeps its own failure budget.
+read failures the tier goes unavailable and backs off. Only transport
+errors (connect/timeout/short payload) close the shared client — a
+register-level protocol error on one tier never tears down the other
+tier's live TCP socket. Stale values are never served as fresh —
+``serveable_data`` is None while unavailable. Each tier keeps its own
+failure budget and distinct logger/coordinator name.
 """
 
 from __future__ import annotations
@@ -99,6 +106,8 @@ from .const import (
     SOC_ADDRESS,
     SOC_MAX_PERCENT,
     SOC_MIN_PERCENT,
+    SOH_MAX_PERCENT,
+    SOH_MIN_PERCENT,
     S_PHASE_CURRENT_ADDRESS,
     S_PHASE_FREQUENCY_ADDRESS,
     S_PHASE_POWER_ADDRESS,
@@ -118,9 +127,15 @@ from .decode import (
     int16_scaled,
     int32_signed,
     raw_value,
+    uint16_scaled,
     uint32,
 )
-from .modbus import GoodWeModbusClient, GoodWeModbusError
+from .modbus import (
+    GoodWeModbusClient,
+    GoodWeModbusError,
+    GoodWeProtocolError,
+    GoodWeTransportError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -198,16 +213,19 @@ class GoodWeTierCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         scan_interval: int = FAST_SCAN_INTERVAL,
         backoff_base: float = RECONNECT_BACKOFF_BASE_SECONDS,
         backoff_max: float = RECONNECT_BACKOFF_MAX_SECONDS,
+        name: str = DOMAIN,
+        owns_client: bool = True,
     ) -> None:
         """Set up a tier coordinator with fail-safe reconnect tuning."""
         super().__init__(
             hass,
             _LOGGER,
-            name=DOMAIN,
+            name=name,
             config_entry=config_entry,
             update_interval=timedelta(seconds=scan_interval),
         )
         self._client = client
+        self._owns_client = owns_client
         self._backoff_base = backoff_base
         self._backoff_max = backoff_max
         self._backoff = backoff_base
@@ -241,27 +259,37 @@ class GoodWeTierCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """One tier poll: read, decode, or run the fail-safe."""
         try:
             data = await self._async_read_tier()
-        except GoodWeModbusError as err:
+        except Exception as err:
             self.consecutive_failures += 1
-            _LOGGER.warning(
-                "dongle read failed (%d consecutive): %s",
-                self.consecutive_failures,
-                err,
-            )
+            if isinstance(err, GoodWeModbusError):
+                _LOGGER.warning(
+                    "%s: dongle read failed (%d consecutive): %s",
+                    self.name,
+                    self.consecutive_failures,
+                    err,
+                )
+            else:
+                _LOGGER.exception(
+                    "%s: unexpected error reading dongle (%d consecutive)",
+                    self.name,
+                    self.consecutive_failures,
+                )
             retry_after: float | None = None
             if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
-                # Both tiers share one transport; close() is idempotent and
-                # the client reconnects lazily on the next read, so either
-                # tier may trigger the close.
-                await self._client.close()
+                # Only transport failures indicate a broken/desynced TCP
+                # stream; register-level protocol errors must not tear
+                # down the socket shared with the other tier.
+                if isinstance(err, GoodWeTransportError):
+                    await self._client.close()
                 retry_after = self._backoff
                 self._backoff = min(self._backoff * 2, self._backoff_max)
                 _LOGGER.debug(
-                    "dongle unavailable; next reconnect attempt in %.1fs",
+                    "%s: dongle unavailable; next reconnect attempt in %.1fs",
+                    self.name,
                     retry_after,
                 )
             raise UpdateFailed(
-                f"read failed ({self.consecutive_failures} consecutive): {err}",
+                f"{self.name}: read failed ({self.consecutive_failures} consecutive): {err}",
                 retry_after=retry_after,
             ) from err
 
@@ -270,9 +298,10 @@ class GoodWeTierCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return data
 
     async def async_shutdown(self) -> None:
-        """Stop coordinator scheduling and close the transport."""
+        """Stop coordinator scheduling and close the transport if owned."""
         await super().async_shutdown()
-        await self._client.close()
+        if self._owns_client:
+            await self._client.close()
 
     @callback
     def _async_refresh_finished(self) -> None:
@@ -305,6 +334,7 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
         **kwargs: Any,
     ) -> None:
         """Fast tier polls at FAST_SCAN_INTERVAL unless overridden."""
+        kwargs.setdefault("name", f"{DOMAIN}_fast")
         kwargs.setdefault("scan_interval", FAST_SCAN_INTERVAL)
         super().__init__(hass, client, config_entry=config_entry, **kwargs)
 
@@ -342,7 +372,7 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
             DATA_KEY_BATTERY_MODE: enum_label(battery[mode_off], BATTERY_MODES),
             # AC block 35137..35140: inverter power (int32) then grid
             # exchange (int32).
-            DATA_KEY_INVERTER_POWER: int32_signed(ac[0:grid_off]),
+            DATA_KEY_INVERTER_POWER: int32_signed(ac[0:2]),
             DATA_KEY_GRID_EXCHANGE: int32_signed(ac[grid_off : grid_off + 2]),
             DATA_KEY_PV_POWER: uint32(pv),
         }
@@ -386,6 +416,7 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         **kwargs: Any,
     ) -> None:
         """Slow tier polls at SLOW_SCAN_INTERVAL unless overridden."""
+        kwargs.setdefault("name", f"{DOMAIN}_slow")
         kwargs.setdefault("scan_interval", SLOW_SCAN_INTERVAL)
         super().__init__(hass, client, config_entry=config_entry, **kwargs)
 
@@ -429,69 +460,85 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             """Offset of `addr` within the block starting at block_addr."""
             return addr - block_addr
 
-        # PV block 35103..35118: V/I are U16 x0.1 (verified scales;
-        # int16_scaled's signed reading is equivalent for the values
-        # these registers can physically hold), MPPT powers U32 W.
+        # PV block 35103..35118: V/I are U16 x0.1 (unsigned so 0xFFFF
+        # yields 6553.5 instead of -0.1), MPPT powers U32 W.
         def pv_at(addr: int, width: int = 1) -> list[int]:
             p_off = off(addr, PV_BLOCK_ADDRESS)
             return pv[p_off : p_off + width]
 
         pv_data = {
-            DATA_KEY_PV1_VOLTAGE: int16_scaled(
+            DATA_KEY_PV1_VOLTAGE: uint16_scaled(
                 pv_at(PV1_VOLTAGE_ADDRESS), VOLTAGE_SCALE
             ),
-            DATA_KEY_PV1_CURRENT: int16_scaled(
+            DATA_KEY_PV1_CURRENT: uint16_scaled(
                 pv_at(PV1_CURRENT_ADDRESS), CURRENT_SCALE
             ),
             DATA_KEY_MPPT1_POWER: uint32(pv_at(MPPT1_POWER_ADDRESS, 2)),
-            DATA_KEY_PV2_VOLTAGE: int16_scaled(
+            DATA_KEY_PV2_VOLTAGE: uint16_scaled(
                 pv_at(PV2_VOLTAGE_ADDRESS), VOLTAGE_SCALE
             ),
-            DATA_KEY_PV2_CURRENT: int16_scaled(
+            DATA_KEY_PV2_CURRENT: uint16_scaled(
                 pv_at(PV2_CURRENT_ADDRESS), CURRENT_SCALE
             ),
             DATA_KEY_MPPT2_POWER: uint32(pv_at(MPPT2_POWER_ADDRESS, 2)),
-            DATA_KEY_PV3_VOLTAGE: int16_scaled(
+            DATA_KEY_PV3_VOLTAGE: uint16_scaled(
                 pv_at(PV3_VOLTAGE_ADDRESS), VOLTAGE_SCALE
             ),
-            DATA_KEY_PV3_CURRENT: int16_scaled(
+            DATA_KEY_PV3_CURRENT: uint16_scaled(
                 pv_at(PV3_CURRENT_ADDRESS), CURRENT_SCALE
             ),
             DATA_KEY_MPPT3_POWER: uint32(pv_at(MPPT3_POWER_ADDRESS, 2)),
-            DATA_KEY_PV4_VOLTAGE: int16_scaled(
+            DATA_KEY_PV4_VOLTAGE: uint16_scaled(
                 pv_at(PV4_VOLTAGE_ADDRESS), VOLTAGE_SCALE
             ),
-            DATA_KEY_PV4_CURRENT: int16_scaled(
+            DATA_KEY_PV4_CURRENT: uint16_scaled(
                 pv_at(PV4_CURRENT_ADDRESS), CURRENT_SCALE
             ),
             DATA_KEY_MPPT4_POWER: uint32(pv_at(MPPT4_POWER_ADDRESS, 2)),
         }
 
-        # Per-phase block 35121..35135: V/I x0.1, freq x0.01, power
-        # int32 W. Single-phase install: S/T read 0 and stay 0.
+        # Per-phase block 35121..35135: V/I U16 x0.1, freq U16 x0.01,
+        # power int32 W. Single-phase install: S/T read 0 and stay 0.
         phase_data = {}
-        for phase_key, v_addr, i_addr, f_addr, p_addr in (
-            ("r", R_PHASE_VOLTAGE_ADDRESS, R_PHASE_CURRENT_ADDRESS,
-             R_PHASE_FREQUENCY_ADDRESS, R_PHASE_POWER_ADDRESS),
-            ("s", S_PHASE_VOLTAGE_ADDRESS, S_PHASE_CURRENT_ADDRESS,
-             S_PHASE_FREQUENCY_ADDRESS, S_PHASE_POWER_ADDRESS),
-            ("t", T_PHASE_VOLTAGE_ADDRESS, T_PHASE_CURRENT_ADDRESS,
-             T_PHASE_FREQUENCY_ADDRESS, T_PHASE_POWER_ADDRESS),
+        for (
+            v_key, v_addr,
+            i_key, i_addr,
+            f_key, f_addr,
+            p_key, p_addr,
+        ) in (
+            (
+                DATA_KEY_PER_PHASE_VOLTAGE_R, R_PHASE_VOLTAGE_ADDRESS,
+                DATA_KEY_PER_PHASE_CURRENT_R, R_PHASE_CURRENT_ADDRESS,
+                DATA_KEY_PER_PHASE_FREQUENCY_R, R_PHASE_FREQUENCY_ADDRESS,
+                DATA_KEY_PER_PHASE_POWER_R, R_PHASE_POWER_ADDRESS,
+            ),
+            (
+                DATA_KEY_PER_PHASE_VOLTAGE_S, S_PHASE_VOLTAGE_ADDRESS,
+                DATA_KEY_PER_PHASE_CURRENT_S, S_PHASE_CURRENT_ADDRESS,
+                DATA_KEY_PER_PHASE_FREQUENCY_S, S_PHASE_FREQUENCY_ADDRESS,
+                DATA_KEY_PER_PHASE_POWER_S, S_PHASE_POWER_ADDRESS,
+            ),
+            (
+                DATA_KEY_PER_PHASE_VOLTAGE_T, T_PHASE_VOLTAGE_ADDRESS,
+                DATA_KEY_PER_PHASE_CURRENT_T, T_PHASE_CURRENT_ADDRESS,
+                DATA_KEY_PER_PHASE_FREQUENCY_T, T_PHASE_FREQUENCY_ADDRESS,
+                DATA_KEY_PER_PHASE_POWER_T, T_PHASE_POWER_ADDRESS,
+            ),
         ):
             v_off = off(v_addr, PER_PHASE_BLOCK_ADDRESS)
-            phase_data[f"phase_{phase_key}_voltage"] = int16_scaled(
+            phase_data[v_key] = uint16_scaled(
                 phase[v_off : v_off + 1], VOLTAGE_SCALE
             )
             i_off = off(i_addr, PER_PHASE_BLOCK_ADDRESS)
-            phase_data[f"phase_{phase_key}_current"] = int16_scaled(
+            phase_data[i_key] = uint16_scaled(
                 phase[i_off : i_off + 1], CURRENT_SCALE
             )
             f_off = off(f_addr, PER_PHASE_BLOCK_ADDRESS)
-            phase_data[f"phase_{phase_key}_frequency"] = int16_scaled(
+            phase_data[f_key] = uint16_scaled(
                 phase[f_off : f_off + 1], FREQUENCY_SCALE
             )
             p_off = off(p_addr, PER_PHASE_BLOCK_ADDRESS)
-            phase_data[f"phase_{phase_key}_power"] = int32_signed(
+            phase_data[p_key] = int32_signed(
                 phase[p_off : p_off + 2]
             )
 
@@ -501,10 +548,17 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         total_off = off(TOTAL_LOAD_POWER_ADDRESS, LOAD_BLOCK_ADDRESS)
 
         # Meter block 36015..36026: energy totals float32 (anomaly:
-        # observed 0.0/0.0 not accumulating — flagged in the entity
-        # description), powers int32 W.
+        # observed 0.0/0.0 not accumulating — flagged in attributes and
+        # docs/registers.md), powers int32 W.
         sell_off = off(METER_ENERGY_SELL_ADDRESS, METER_BLOCK_ADDRESS)
         buy_off = off(METER_ENERGY_BUY_ADDRESS, METER_BLOCK_ADDRESS)
+        try:
+            meter_energy_sell = float32(meter[sell_off : sell_off + 2])
+            meter_energy_buy = float32(meter[buy_off : buy_off + 2])
+        except ValueError as err:
+            raise GoodWeProtocolError(
+                f"meter energy decode failed: {err}"
+            ) from err
         meter_power_offs = {
             DATA_KEY_METER_POWER_R: off(METER_POWER_R_ADDRESS, METER_BLOCK_ADDRESS),
             DATA_KEY_METER_POWER_S: off(METER_POWER_S_ADDRESS, METER_BLOCK_ADDRESS),
@@ -520,36 +574,42 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             return meter_vi[v_off : v_off + 1]
 
         meter_vi_data = {
-            DATA_KEY_METER_VOLTAGE_R: int16_scaled(
+            DATA_KEY_METER_VOLTAGE_R: uint16_scaled(
                 vi_at(METER_VOLTAGE_R_ADDRESS), VOLTAGE_SCALE
             ),
-            DATA_KEY_METER_VOLTAGE_S: int16_scaled(
+            DATA_KEY_METER_VOLTAGE_S: uint16_scaled(
                 vi_at(METER_VOLTAGE_S_ADDRESS), VOLTAGE_SCALE
             ),
-            DATA_KEY_METER_VOLTAGE_T: int16_scaled(
+            DATA_KEY_METER_VOLTAGE_T: uint16_scaled(
                 vi_at(METER_VOLTAGE_T_ADDRESS), VOLTAGE_SCALE
             ),
-            DATA_KEY_METER_CURRENT_R: int16_scaled(
+            DATA_KEY_METER_CURRENT_R: uint16_scaled(
                 vi_at(METER_CURRENT_R_ADDRESS), CURRENT_SCALE
             ),
-            DATA_KEY_METER_CURRENT_S: int16_scaled(
+            DATA_KEY_METER_CURRENT_S: uint16_scaled(
                 vi_at(METER_CURRENT_S_ADDRESS), CURRENT_SCALE
             ),
-            DATA_KEY_METER_CURRENT_T: int16_scaled(
+            DATA_KEY_METER_CURRENT_T: uint16_scaled(
                 vi_at(METER_CURRENT_T_ADDRESS), CURRENT_SCALE
             ),
         }
 
         # BMS block 37004..37008: max currents RAW-ONLY (official U16
         # scale 1 A is implausible at the observed 471/489), SOC rides
-        # the block (unchanged 0..100 validation), SOH plain percent.
+        # the block (0..100 validation), SOH plain percent (0..100).
         def bms_at(addr: int) -> list[int]:
             b_off = off(addr, BMS_BLOCK_ADDRESS)
             return bms[b_off : b_off + 1]
 
         soc = bms[off(SOC_ADDRESS, BMS_BLOCK_ADDRESS)]
         if not SOC_MIN_PERCENT <= soc <= SOC_MAX_PERCENT:
-            raise GoodWeModbusError(f"SOC @{SOC_ADDRESS} out of range: {soc}")
+            raise GoodWeProtocolError(f"SOC @{SOC_ADDRESS} out of range: {soc}")
+
+        soh = bms[off(BMS_SOH_ADDRESS, BMS_BLOCK_ADDRESS)]
+        if not SOH_MIN_PERCENT <= soh <= SOH_MAX_PERCENT:
+            raise GoodWeProtocolError(
+                f"SOH @{BMS_SOH_ADDRESS} out of range: {soh}"
+            )
 
         return {
             DATA_KEY_RATED_POWER_RAW: raw_value(rated),
@@ -563,10 +623,8 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             ),
             DATA_KEY_SOC: soc,
             DATA_KEY_WORK_MODE: enum_label(mode[0], WORK_MODES),
-            DATA_KEY_METER_ENERGY_SELL: float32(
-                meter[sell_off : sell_off + 2]
-            ),
-            DATA_KEY_METER_ENERGY_BUY: float32(meter[buy_off : buy_off + 2]),
+            DATA_KEY_METER_ENERGY_SELL: meter_energy_sell,
+            DATA_KEY_METER_ENERGY_BUY: meter_energy_buy,
             **{
                 key: int32_signed(meter[p_off : p_off + 2])
                 for key, p_off in meter_power_offs.items()
@@ -578,7 +636,7 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW: raw_value(
                 bms_at(BMS_MAX_DISCHARGE_CURRENT_ADDRESS)
             ),
-            DATA_KEY_BMS_SOH: bms[off(BMS_SOH_ADDRESS, BMS_BLOCK_ADDRESS)],
+            DATA_KEY_BMS_SOH: soh,
             DATA_KEY_BMS_RATED_CAPACITY_RAW: raw_value(capacity),
             # RAW-ONLY: official type U32 kept (unsigned); the signed
             # reading of the observed words is plausible but the
