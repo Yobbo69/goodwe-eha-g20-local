@@ -4,6 +4,7 @@
 [![Latest release](https://img.shields.io/github/v/release/Yobbo69/goodwe-eha-g20-local)](https://github.com/Yobbo69/goodwe-eha-g20-local/releases)
 [![Home Assistant 2026.12+](https://img.shields.io/badge/home%20assistant-2026.12%2B-blue)](https://www.home-assistant.io/)
 [![Local only — Modbus TCP](https://img.shields.io/badge/local%20only-Modbus%20TCP-green)](#)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 **Watch your solar and battery in real time — straight from the inverter, over your own LAN.**
 
@@ -80,3 +81,7 @@ Register addresses and encodings were field-verified on the target device agains
 ## Contributing
 
 Bug reports, firmware-revision data points and scale cross-checks are all welcome as [issues](https://github.com/Yobbo69/goodwe-eha-g20-local/issues). Tests run on Windows and Linux (207 passing at the time of writing) via `python run_tests.py`; CI gates every push.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
