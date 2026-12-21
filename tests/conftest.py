@@ -8,6 +8,7 @@ root's ``custom_components/goodwe_eha`` is discovered via the
 from __future__ import annotations
 
 import socket
+import sys
 
 import habluetooth.util as _habluetooth_util
 import pytest
@@ -71,6 +72,91 @@ def _patched_disable_socket(allow_unix_socket: bool = False) -> None:
     socket.socket = LoopbackSocket  # type: ignore[misc, assignment]
 
 
+def _patch_frame_detector() -> None:
+    """Normalize path separators for HA's integration-frame detector (Windows).
+
+    ``homeassistant.helpers.frame.get_integration_frame`` matches
+    ``"custom_components/"`` with FORWARD slashes; Windows ``co_filename``
+    uses backslashes, so integration-frame attribution fails and
+    deprecated-API usage from this integration (DeviceInfo ``via_device``)
+    lands in the no-integration ERROR path -> RuntimeError in every test
+    that sets up a config entry. The same code passes on Linux CI.
+
+    Test-only shim (no production code touched): the original detector
+    runs first; only when it raises ``MissingIntegrationFrame`` does the
+    normalized fallback re-walk the stack with backslashes replaced. On
+    POSIX the original always succeeds, so behavior there is unchanged.
+    """
+    from homeassistant.helpers import frame as ha_frame
+
+    original = ha_frame.get_integration_frame
+    if getattr(original, "_goodwe_windows_shim", False):
+        return  # idempotent
+
+    def _normalized_scan(exclude: set | None) -> ha_frame.IntegrationFrame:
+        """Re-walk the stack matching integration paths after normalization."""
+        excluded = exclude or set()
+        frame = sys._getframe(1)
+        integration: str | None = None
+        matched_path: str | None = None
+        index = 0
+        found_frame = None
+        while frame is not None:
+            filename = frame.f_code.co_filename.replace("\\", "/")
+            for path in ("custom_components/", "homeassistant/components/"):
+                try:
+                    idx = filename.index(path)
+                    start = idx + len(path)
+                    end = filename.index("/", start)
+                except ValueError:
+                    continue
+                integration = filename[start:end]
+                matched_path = path
+                index = idx
+                if integration not in excluded:
+                    found_frame = frame
+                break
+            if found_frame is not None:
+                break
+            frame = frame.f_back
+        if found_frame is None:
+            raise ha_frame.MissingIntegrationFrame()
+        found_module: str | None = None
+        for module_name, module_obj in dict(sys.modules).items():
+            if not hasattr(module_obj, "__file__"):
+                continue
+            if module_obj.__file__ == found_frame.f_code.co_filename:
+                found_module = module_name
+                break
+        return ha_frame.IntegrationFrame(
+            custom_integration=matched_path == "custom_components/",
+            integration=integration,
+            module=found_module,
+            # index was computed on the normalized string; normalization is
+            # one-for-one, so it slices the original co_filename correctly.
+            relative_filename=found_frame.f_code.co_filename[index:],
+            frame=found_frame,
+        )
+
+    def _patched_get_integration_frame(exclude_integrations: set | None = None):
+        try:
+            return original(exclude_integrations=exclude_integrations)
+        except ha_frame.MissingIntegrationFrame:
+            return _normalized_scan(exclude_integrations)
+
+    _patched_get_integration_frame._goodwe_windows_shim = True  # type: ignore[attr-defined]
+    ha_frame.get_integration_frame = _patched_get_integration_frame  # type: ignore[assignment]
+    # Modules that did `from .frame import get_integration_frame` hold their
+    # own reference; rebind those already imported so every call site sees
+    # the shim (device_registry, util.loop, ...).
+    for module_obj in list(sys.modules.values()):
+        if (
+            module_obj is not ha_frame
+            and getattr(module_obj, "get_integration_frame", None) is original
+        ):
+            module_obj.get_integration_frame = _patched_get_integration_frame  # type: ignore[assignment]
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Enable loading of the custom integration under test."""
@@ -95,5 +181,11 @@ def pytest_configure() -> None:
     for every test; on Windows that breaks asyncio event-loop creation
     (socketpair) before any test code runs. This runs at configure time so
     the patched function is in place when PHACC's per-test hook fires.
+
+    Also installs the Windows frame-detector shim (see
+    ``_patch_frame_detector``): HA's integration-frame matcher is
+    POSIX-only, which turns deprecated ``via_device`` usage into a
+    RuntimeError in every config-entry test on Windows.
     """
     pytest_socket.disable_socket = _patched_disable_socket
+    _patch_frame_detector()
