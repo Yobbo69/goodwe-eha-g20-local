@@ -10,6 +10,8 @@ unit-testable without HA or a Modbus transport.
 
 from __future__ import annotations
 
+import struct
+
 _UINT16_MAX = 0xFFFF
 
 
@@ -58,6 +60,57 @@ def int16_scaled(registers: list[int], scale: float) -> float:
     if raw >= 0x8000:
         raw -= 0x1_0000
     return raw * scale
+
+
+def int32_scaled(registers: list[int], scale: float) -> float:
+    """Decode a signed 32-bit value (high word first) and apply a scale.
+
+    Generic sibling of :func:`int32_signed` for the x0.1 family the
+    ticket #4 decode types name; the signed power registers here are
+    scale 1 and use :func:`int32_signed` directly.
+    """
+    return int32_signed(registers) * scale
+
+
+def float32(registers: list[int]) -> float:
+    """Decode an IEEE-754 binary32 value from two registers, high word first.
+
+    Meter energy totals (36015 sell / 36017 buy) are declared float in
+    the official GoodWe EMS map ("Energy-Total-Sell/Buy", RO float, 2
+    registers). Big-endian word order is the protocol's universal rule
+    ("Integer/Long/Floating: from high bit to low bits").
+    """
+    _check_words(registers, 2)
+    raw = (registers[0] << 16) | registers[1]
+    return struct.unpack(">f", raw.to_bytes(4, "big"))[0]
+
+
+def raw_value(registers: list[int], signed: bool = False) -> int:
+    """RAW-ONLY passthrough (GLOSSARY): combine words per the protocol's
+    confirmed facts only — register count, big-endian word order, and
+    the official type's signedness — with NO scaling and no guessed
+    meaning. Raw-only entities ship these integers as-is and document
+    the unresolved scale/convention in the entity description.
+
+    `signed` mirrors the official map's declared type (U16/S16/U32/
+    S32); signedness is a protocol fact, scaling is not.
+    """
+    if len(registers) not in (1, 2):
+        raise ValueError(
+            f"expected 1 or 2 register(s), got {len(registers)}"
+        )
+    for word in registers:
+        if not 0 <= word <= _UINT16_MAX:
+            raise ValueError(f"register word out of uint16 range: {word}")
+    if len(registers) == 1:
+        raw = registers[0]
+        limit = 0x8000
+    else:
+        raw = (registers[0] << 16) | registers[1]
+        limit = 0x8000_0000
+    if signed and raw >= limit:
+        raw -= limit * 2
+    return raw
 
 
 def enum_label(code: int, mapping: dict[int, str]) -> str:
