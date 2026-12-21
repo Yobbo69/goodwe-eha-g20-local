@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main, integration]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+      - name: Install test dependencies
+        run: |
+          uv venv --clear .venv
+          uv pip install --python .venv/bin/python -r requirements_test.txt
+      - name: Run pytest
+        run: .venv/bin/python run_tests.py -v
+      - name: Validate packaging and translations
+        run: .venv/bin/python scripts/validate_packaging.py
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master

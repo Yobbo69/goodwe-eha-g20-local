@@ -29,6 +29,22 @@ class GoodWeModbusError(ModbusException):
     """Any failure talking to the dongle (connection, timeout, Modbus error)."""
 
 
+class GoodWeTransportError(GoodWeModbusError):
+    """Transport failure (connect, socket, timeout, short payload).
+
+    Indicates the TCP stream may be dead or desynced, so closing and
+    reconnecting the shared client is warranted.
+    """
+
+
+class GoodWeProtocolError(GoodWeModbusError):
+    """Protocol/data failure (Modbus exception response, invalid payload).
+
+    The TCP stream itself is still healthy; callers sharing the client
+    must not tear down the socket for another tier's register error.
+    """
+
+
 class GoodWeModbusClient:
     """Thin async wrapper: connect, exact-address FC03 reads, close."""
 
@@ -99,35 +115,35 @@ class GoodWeModbusClient:
     async def read_holding_registers(self, address: int, count: int = 1) -> list[int]:
         """Read `count` holding registers at the exact decimal `address` (FC03).
 
-        Raises GoodWeModbusError on any failure (not connected, timeout,
-        Modbus exception response, or short register payload). Never falls
-        back to other function codes or block reads.
+        Raises GoodWeTransportError on connection/timeout/short-payload
+        failures and GoodWeProtocolError on Modbus exception responses.
+        Never falls back to other function codes or block reads.
         """
         async with self._lock:
             client = self._client
             if client is None or not client.connected:
                 if not await self._connect_unlocked():
-                    raise GoodWeModbusError(
+                    raise GoodWeTransportError(
                         f"could not connect to dongle at {self._host}:{self._port}"
                     )
                 client = self._client
             if client is None:  # pragma: no cover — _connect_unlocked creates one
-                raise GoodWeModbusError("no modbus client")
+                raise GoodWeTransportError("no modbus client")
             try:
                 response = await client.read_holding_registers(
                     address, count=count, device_id=self._unit_id
                 )
             except Exception as err:
-                raise GoodWeModbusError(
+                raise GoodWeTransportError(
                     f"FC03 read @{address}x{count} failed: {err}"
                 ) from err
             if response.isError():
-                raise GoodWeModbusError(
+                raise GoodWeProtocolError(
                     f"FC03 read @{address}x{count} error: {response}"
                 )
             registers = list(response.registers)
             if len(registers) != count:
-                raise GoodWeModbusError(
+                raise GoodWeTransportError(
                     f"FC03 read @{address}x{count} returned {len(registers)} registers"
                 )
             return registers
