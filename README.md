@@ -15,7 +15,7 @@ A **local-only** Home Assistant custom integration for the GoodWe GW9.999K-EHA-G
 | Piece | Detail |
 |---|---|
 | Inverter | GoodWe GW9.999K-EHA-G20 (hybrid, 745 platform) |
-| Battery | GoodWe battery (BMS over inverter Modbus) |
+| Battery | GoodWe GW9.0-BAT-D-G20 (BMS over inverter Modbus) |
 | Dongle | GoodWe WiFi/LAN Kit — Modbus TCP endpoint, port 502 |
 
 ## Install (not yet available)
