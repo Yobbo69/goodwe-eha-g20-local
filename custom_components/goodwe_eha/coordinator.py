@@ -204,7 +204,7 @@ DATA_KEY_PER_PHASE_VOLTAGE_T = "phase_t_voltage"
 DATA_KEY_PER_PHASE_CURRENT_T = "phase_t_current"
 DATA_KEY_PER_PHASE_FREQUENCY_T = "phase_t_frequency"
 DATA_KEY_PER_PHASE_POWER_T = "phase_t_power"
-DATA_KEY_LOAD_BACKUP_RAW = "load_backup_power_raw"
+DATA_KEY_LOAD_BACKUP_POWER = "load_backup_power"
 DATA_KEY_LOAD_TOTAL_RAW = "load_total_power_raw"
 DATA_KEY_METER_ENERGY_SELL = "meter_energy_sell"
 DATA_KEY_METER_ENERGY_BUY = "meter_energy_buy"
@@ -222,7 +222,7 @@ DATA_KEY_BMS_SOH = "bms_soh"
 DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW = "bms_max_charge_current_raw"
 DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW = "bms_max_discharge_current_raw"
 DATA_KEY_BMS_RATED_CAPACITY_RAW = "bms_rated_capacity_raw"
-DATA_KEY_BMS_POWER_RAW = "bms_power_raw"
+DATA_KEY_BMS_POWER = "bms_power"
 
 # Ticket #5 config/status keys (slow tier, read-only sensors; observed
 # values 2026-12-21, vault Appendix A.2/A.4). The raw-only register
@@ -707,8 +707,10 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             DATA_KEY_RATED_POWER_RAW: raw_value(rated),
             **pv_data,
             **phase_data,
-            DATA_KEY_LOAD_BACKUP_RAW: raw_value(
-                load[backup_off : backup_off + 2], signed=True
+            # PROMOTED 2026-12-22: x1 W confirmed by two-state field
+            # evidence (tracks house load in discharge and charge states).
+            DATA_KEY_LOAD_BACKUP_POWER: int32_signed(
+                load[backup_off : backup_off + 2]
             ),
             DATA_KEY_LOAD_TOTAL_RAW: raw_value(
                 load[total_off : total_off + 2], signed=True
@@ -730,10 +732,10 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             ),
             DATA_KEY_BMS_SOH: soh,
             DATA_KEY_BMS_RATED_CAPACITY_RAW: raw_value(capacity),
-            # RAW-ONLY: official type U32 kept (unsigned); the signed
-            # reading of the observed words is plausible but the
-            # official map contradicts it — unconfirmed, ships raw.
-            DATA_KEY_BMS_POWER_RAW: raw_value(bms_power),
+            # PROMOTED 2026-12-22: S32 W confirmed by two-state field
+            # evidence (discharge +7210 / charge -672 both track 35182;
+            # the official map's "U32" label is wrong for semantics).
+            DATA_KEY_BMS_POWER: int32_signed(bms_power),
             # Ticket #5 config/status (read-only; enum labels per the
             # official EMS map transcriptions, see const.py citations).
             DATA_KEY_EMS_MODE_A: enum_label(ems_a[0], EMS_MODES),

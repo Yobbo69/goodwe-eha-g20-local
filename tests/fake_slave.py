@@ -82,8 +82,8 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     35133: 0x0000,  # T phase frequency 0
     35134: 0x0000,  # T phase power 0
     35135: 0x0000,
-    35169: 0x0000,  # backup load power RAW 891, high word
-    35170: 0x037B,  # backup load power RAW 891, low word
+    35169: 0x0000,  # backup load power 891 (PROMOTED x1 W 2026-12-22), high word
+    35170: 0x037B,  # backup load power 891, low word
     35171: 0x0000,  # total load power RAW 137, high word
     35172: 0x0089,  # total load power RAW 137, low word
     36015: 0x0000,  # energy sell 0.0, high word (float32; ANOMALY:
@@ -108,8 +108,8 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     37005: 489,  # BMS max discharge current RAW
     37006: 0,  # reserved in the BMS block; no observation recorded
     37076: 942,  # BMS rated capacity RAW (9.42 vs 94.2 kWh unresolved)
-    37080: 0xFFFF,  # BMS power RAW FFFFF996, high word
-    37081: 0xF996,  # BMS power RAW FFFFF996, low word
+    37080: 0xFFFF,  # BMS power FFFFF996 = -1642 W charge (PROMOTED S32 2026-12-22), high word
+    37081: 0xF996,  # BMS power, low word
     # --- Ticket #5 config/status (field-observed 2026-12-21, vault
     # Appendix A.2/A.4; types per the official EMS map transcriptions,
     # see const.py citations). Read-only — the fake slave never answers

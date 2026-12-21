@@ -248,6 +248,10 @@ Checks (each one is a pass/fail item):
         decode bug (the decode follows the official float32 type).
         Record the outcome; do not "fix" the decode.
       - *Raw-only entities (no unit, no device class — plain integers):*
+        *(2026-12-22 update: `load_backup_power` (35169, ×1 W) and `bms_power`
+        (37080, S32 W negative = charge) PROMOTED to scaled W entities after
+        two-state field evidence — see `docs/registers.md`. Remaining raw set:
+        35001, 35171, 37004/37005, 37076, 45350.)*
         `sensor.inverter_rated_power_raw` (observed **16384**),
         `sensor.inverter_load_backup_power_raw` (**891**),
         `sensor.inverter_load_total_power_raw` (**137**),

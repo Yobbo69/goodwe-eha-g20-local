@@ -57,10 +57,10 @@ from custom_components.goodwe_eha.const import (
 from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
     DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW,
-    DATA_KEY_BMS_POWER_RAW,
+    DATA_KEY_BMS_POWER,
     DATA_KEY_BMS_RATED_CAPACITY_RAW,
     DATA_KEY_BMS_SOH,
-    DATA_KEY_LOAD_BACKUP_RAW,
+    DATA_KEY_LOAD_BACKUP_POWER,
     DATA_KEY_LOAD_TOTAL_RAW,
     DATA_KEY_METER_CURRENT_R,
     DATA_KEY_METER_CURRENT_S,
@@ -115,7 +115,7 @@ EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, METER_VI_BLOCK_ADDRESS, METER_VI_BLOCK_COUNT),  # 36052 x6
     (DEFAULT_UNIT_ID, BMS_BLOCK_ADDRESS, BMS_BLOCK_COUNT),  # 37004 x5
     (DEFAULT_UNIT_ID, 37076, 1),  # rated capacity raw
-    (DEFAULT_UNIT_ID, 37080, 2),  # BMS power raw
+    (DEFAULT_UNIT_ID, 37080, 2),  # BMS power (S32 W, promoted 2026-12-22)
     # Ticket #5 config/status batches (read-only; exact addresses only).
     (DEFAULT_UNIT_ID, EMS_MODE_A_ADDRESS, 3),  # 42000 EMS mode A + setpoint A
     (DEFAULT_UNIT_ID, EXPORT_LIMIT_ENABLE_A_ADDRESS, 3),  # 42003 enable + limit A
@@ -235,12 +235,13 @@ class TestSlowTierDecodes:
         finally:
             await coord.async_shutdown()
 
-    async def test_load_powers_raw_only(self, dongle, hass):
+    async def test_load_powers(self, dongle, hass):
         coord = _seeded_slow(dongle, hass)
         try:
             await coord.async_config_entry_first_refresh()
             data = coord.data
-            assert data[DATA_KEY_LOAD_BACKUP_RAW] == 891
+            # Promoted 2026-12-22: 35169 decodes as scaled S32 W.
+            assert data[DATA_KEY_LOAD_BACKUP_POWER] == 891
             assert data[DATA_KEY_LOAD_TOTAL_RAW] == 137
         finally:
             await coord.async_shutdown()
@@ -282,7 +283,8 @@ class TestSlowTierDecodes:
             assert data[DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW] == 471
             assert data[DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW] == 489
             assert data[DATA_KEY_BMS_RATED_CAPACITY_RAW] == 942
-            assert data[DATA_KEY_BMS_POWER_RAW] == 0xFFFF_F996
+            # Promoted 2026-12-22: 37080 decodes S32 W (seed FFFFF996 = -1642)
+            assert data[DATA_KEY_BMS_POWER] == -1642
         finally:
             await coord.async_shutdown()
 
