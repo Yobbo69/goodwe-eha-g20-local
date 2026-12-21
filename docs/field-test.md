@@ -1,0 +1,342 @@
+# Field-Test Checklist — HACS Install Loop (ticket #3)
+
+Target: this repository installed as a **custom repository** on the user's
+Home Assistant **2026.12** server, integration `goodwe_eha` added via the UI,
+and the fast-tier SOC sensor observed live against the physical dongle.
+
+Everything below is written to be followed **literally**. Steps marked
+**[USER]** are actions only the user can take (tokens, repo visibility,
+GitHub releases, physical access to the hardware). No token ever enters this
+repository, this document, or any chat.
+
+---
+
+## 0. Prerequisites
+
+### 0.1 Repository visibility — required for the HACS path **[USER]**
+
+Verified constraint (2026-12-21, sources at the bottom of this document):
+
+- HACS: *"Private GitHub repositories can not be used with HACS at all. HACS
+  can only get publicly available information."* (HACS FAQ)
+- The built-in Marketplace (HA 2026.11+, which the 2026.12 server uses): the
+  GitHub connection *"only reads public information, the same as anyone
+  without an account"* (Marketplace config-flow strings), and the
+  `marketplace/repositories/add` command accepts only a URL + category —
+  there is **no token field** anywhere in the custom-repository flow.
+- This repository (`Yobbo69/goodwe-eha-g20-local`) is currently **private**.
+
+**Action:** for the HACS/Marketplace install path, make the repository
+**public** (permanently, or temporarily for the duration of the field test,
+then flip back). If you keep it private, skip Path A entirely and use
+**Path B (manual copy)** in §8, which works with a private repository.
+
+### 0.2 Dev releases for the update-path test **[USER]**
+
+HACS/Marketplace offers versions from **published GitHub releases** — a bare
+tag is invisible to it ("Just publishing tags is not enough, you need to
+publish releases" — HACS publish docs). With no releases at all, HACS tracks
+the repository's **default branch** (`main`) — which currently does not
+contain the working integration code. So for the update-path test (§7):
+
+1. Tag the tip of `integration` as `v0.1.0-dev.1` (see §7.1 for the
+   convention).
+2. Publish it as a GitHub **release** — leave the *pre-release* checkbox
+   **unchecked** so it appears as a normal version (checked pre-releases are
+   hidden unless the repository's Pre-release switch is turned on).
+
+The agent work for ticket #3 does **not** create tags; tagging and releasing
+are user/release-gate actions.
+
+### 0.3 Token handling rules (PAT)
+
+- A GitHub **personal access token (PAT)** may be needed by *you* for
+  private-repo access on the server (Path B git clone) or for your own
+  GitHub workflow. It is a **user action**.
+- **Never** paste a token into chat, commit messages, issues, logs, or any
+  file in this repository. This document uses the placeholder
+  `<YOUR_GITHUB_PAT>` wherever a token would be typed — replace it in your
+  terminal prompt only, never in a file.
+- Create the token with the minimum scope needed (e.g. fine-grained,
+  read-only access to this one repository).
+- If a token is ever exposed (pasted somewhere, committed, logged):
+  GitHub → Settings → Developer settings → Personal access tokens →
+  **revoke it immediately** and create a replacement.
+
+### 0.4 Environment
+
+- HA server: 2026.12.x (check: Settings → System → Info, or the footer).
+- The GoodWe dongle is reachable from the HA server on the LAN (Modbus TCP,
+  port 502) and has a DHCP reservation (its IP must not drift).
+- Python environment note: the manifest requires `pymodbus>=3.11.2`. HA
+  core 2026.12 pins `pymodbus==3.13.1` in its `package_constraints.txt`
+  ("This ensures all use the same version"), so the server runs **3.13.1**;
+  the dev harness tests against **3.16.3**. HA installs/uses manifest
+  requirements from its own environment automatically on first setup
+  (§4.3 verifies the result on the server).
+
+---
+
+## 1. Add the repository as a HACS/Marketplace custom repository **[USER]**
+
+Literal steps (HACS "Custom Repositories" flow; the Marketplace on HA
+2026.11+ uses the same flow):
+
+1. Open the Home Assistant web UI.
+2. In the sidebar, open **Marketplace** (HA 2026.11+; on older installs this
+   is **HACS**).
+3. If prompted, complete the GitHub connection (device code shown in the
+   UI; enter it at the GitHub page it points to). This connection reads
+   public information only — see §0.1.
+4. Click the **⋮** (three dots, top-right corner) of the Marketplace/HACS
+   page.
+5. Select **Custom repositories**.
+6. In the repository field, paste the URL:
+   `https://github.com/Yobbo69/goodwe-eha-g20-local`
+7. Select the category **Integration**.
+8. Click **Add** (or **ADD**).
+
+**Expect:** the repository appears in the list with its display name
+("GoodWe EHA G20 Local", from `hacs.json`), and a version — the latest
+published release tag if releases exist (§0.2), otherwise the default-branch
+commit.
+
+**If the repository cannot be read:** it is private (§0.1) or unreachable —
+fix visibility first, or use Path B (§8).
+
+## 2. Install
+
+1. On the repository page, click **Download** (install the shown version).
+2. First install: HACS/Marketplace reloads the custom-component cache
+   automatically — **no HA restart is needed for the first install** of a
+   config-flow integration (verified in HACS `async_post_installation`).
+   On later **updates** a *"restart required"* issue/repair is raised —
+   restart HA then (§7).
+3. Verify the files landed: `<config>/custom_components/goodwe_eha/` exists
+   and contains `manifest.json`, `__init__.py`, `sensor.py`, `coordinator.py`,
+   `modbus.py`, `config_flow.py`, `const.py`, `strings.json`,
+   `translations/en.json`, `brand/icon.png`.
+
+## 3. Add the integration via the UI + config-flow checks
+
+1. **Settings → Devices & services → Add Integration** (bottom-right).
+2. Search for **GoodWe EHA G20** and pick **"GoodWe EHA G20 (Local Modbus)"**.
+
+Checks (each one is a pass/fail item):
+
+- [ ] **3.1 Defaults pre-filled:** the form shows `port` = **502** and
+      `unit_id` = **247** already filled; `host` is empty and required.
+      Bounds are enforced by the form: port 1–65535, unit id 1–247
+      (out-of-range input is rejected on the form, not by the dongle).
+      The host is stripped/lower-cased for the unique id (one dongle = one
+      entry).
+- [ ] **3.2 Unreachable host is rejected with the exact error string:**
+      enter a bogus host (e.g. `192.0.2.1`), submit. Expect the error
+      (`config.error.cannot_connect`):
+      *"The dongle did not answer on Modbus TCP. Check the IP, that Modbus
+      TCP is enabled on the dongle, and that you are on the right VLAN."*
+      (The flow performs one real FC03 read of the SOC register through the
+      same pymodbus path the coordinator uses — a merely-open TCP port is
+      not enough.)
+- [ ] **3.3 Valid host is accepted:** enter the dongle's reserved IP,
+      submit. Expect the entry to be created, titled
+      `GoodWe EHA G20 (<host>)`.
+- [ ] **3.4 Duplicate guard (optional):** start the flow again with the same
+      host. Expect the abort message *"This dongle is already configured."*
+
+## 4. Runtime checks
+
+- [ ] **4.1 Entity shape:** the entry's device is **Battery** (manufacturer
+      GoodWe, model **GW9.0-BAT-D-G20**) with exactly one entity:
+      `sensor.battery_state_of_charge` ("Battery State of Charge", unit
+      `%`, device class battery).
+- [ ] **4.2 ~2 s cadence:** the fast-tier coordinator polls every 2 s
+      (`FAST_SCAN_INTERVAL = 2`). Two ways to observe:
+      - *Live change latency (primary):* watch the sensor during a
+        charge/discharge transition — the state should move within ~2 s of
+        the real change.
+      - *Failure-warning cadence (secondary):* unplug the dongle's LAN
+        cable (see 4.4). The first `dongle read failed (N consecutive): …`
+        warnings appear once per ~2 s poll cycle (N = 1, 2, 3 roughly 2 s
+        apart) before the backoff schedule takes over.
+- [ ] **4.3 pymodbus version on the server:** the manifest requires
+      `pymodbus>=3.11.2`; HA core 2026.12 pins `pymodbus==3.13.1`
+      (`package_constraints.txt`), so **expect 3.13.1** on the server.
+      Check the installed version in Home Assistant's Python environment:
+      - Container install:
+        `docker exec homeassistant python -c "import importlib.metadata as m; print(m.version('pymodbus'))"`
+      - Core (venv) install:
+        `<venv>/bin/python -c "import importlib.metadata as m; print(m.version('pymodbus'))"`
+      - HAOS: run the same one-liner with core's Python from a host shell
+        with access to the core environment.
+      Expect **≥ 3.11.2** (normally exactly 3.13.1 on HA 2026.12). If it is
+      older/missing, restart HA so HA re-processes manifest requirements,
+      and re-check. Note: the dev harness tests against 3.16.3, so the
+      server's 3.13.1 is the version this field test actually exercises —
+      checks 3.x and the soak double as its compatibility proof. (Behavioral
+      floor: if the requirement could not be satisfied, the config flow in
+      §3 would have failed to set up.)
+- [ ] **4.4 Fail-safe (never stale-as-fresh):** with the integration running,
+      unplug the dongle's LAN cable. Expect:
+      - a `dongle read failed (N consecutive): …` warning each ~2 s cycle
+        (counter rising 1 → 2 → 3);
+      - after the **3rd consecutive failure** the client is closed, the
+        sensor goes **unavailable**, and the log shows
+        `dongle unavailable; next reconnect attempt in 5.0s` (debug level);
+        the listener notification fires exactly once on that transition.
+        Timing: ≈5–10 s after the pull (read timeout 2 s, no client
+        retries, 2 s poll interval);
+      - retries then follow the coordinator backoff via
+        `UpdateFailed(retry_after=…)`: next attempt ≈+5 s, then +10 s, +20 s,
+        +40 s, +60 s (capped) — while the dongle stays down.
+      Replug the cable. Expect the next scheduled attempt to reconnect and
+      the sensor to return to available with a fresh value within one
+      backoff window (≤60 s); the last *stale* value is never served as
+      fresh while unavailable (`serveable_data` is None).
+
+## 5. Plausibility ranges
+
+- [ ] **SOC:** `sensor.battery_state_of_charge` stays within **0–100 %** at
+      all times; no `NaN`/`unknown` flicker during normal operation. The
+      coordinator itself validates the decoded value against 0–100 and
+      treats an out-of-range reading as a read failure (→ unavailable after
+      3 consecutive), so a bogus decode cannot silently flow through — a
+      `SOC @37007 out of range` warning in the logs is a hard stop, not a
+      blip. Reference observation: the last live probe read **92 %** on
+      **2026-12-21** (decimal address 37007, FC03, plain integer percent).
+- [ ] **Powers within nameplate limits:** applies once ticket #2's power
+      entities land (out of scope for ticket #3). Reference nameplate:
+      inverter GW9.999K-EHA-G20 → 9.999 kW class; battery per
+      GW9.0-BAT-D-G20 datasheet. Any future power value outside the
+      nameplate is a decode bug, not a rounding artifact.
+- [ ] **No unavailable storms:** unavailable transitions only coincide with
+      real network/dongle events (§4.4), never spontaneously.
+
+## 6. Multi-hour soak
+
+- [ ] Run **≥ 4 hours (overnight preferred)** with the dongle connected and
+      the integration loaded.
+- [ ] Pass criteria: no unavailable transition without a matching physical
+      event; no error/warning spam in `custom_components.goodwe_eha` logs;
+      SOC stays in 0–100 and tracks real charge/discharge; the ~2 s cadence
+      is still observable after the soak; HA memory for the integration does
+      not grow unbounded (optional: Settings → System → Info).
+
+## 7. Update-path check (HACS update → new version loads without manual copying)
+
+### 7.1 Dev-tag convention (recommended, verified against HACS behavior)
+
+- Dev tags: **`v0.1.0-dev.N`** (N = 1, 2, 3, …) on commits of `integration`.
+- **Publish each dev tag as a GitHub release** (pre-release checkbox
+  *unchecked*). A tag without a release is invisible to HACS; without any
+  release HACS tracks the default branch (`main`) instead — and `main`
+  currently lags `integration`.
+- HACS/Marketplace downloads the **tag tree** (not the branch), so tags on
+  `integration` work even though the default branch is `main`.
+- The default installed/updated version is the **latest non-pre-release
+  release tag** (verified in HACS `version_to_download`); a new release makes
+  the repository show an update.
+- If you ever mark a release as *pre-release* instead, it is hidden unless
+  the repository's **Pre-release** switch is turned on (Marketplace: open the
+  repository page and enable the Pre-release switch/entity; HACS ≤ 2.x-era:
+  ⋮ → Redownload → "Need a different version?"). The unchecked convention
+  avoids that extra step.
+- **`v0.1.0` (no suffix) is reserved** for ticket #6's release gate — the
+  first stable release should match the manifest `version` (`0.1.0`).
+- Put the first `v0.1.0-dev.1` on the current tip of `integration` (after
+  the ticket #1 review fixes, `be89f86` or later) so the field test runs
+  against reviewed code.
+
+### 7.2 Update test steps **[USER]**
+
+1. Note the currently installed version (repository page in
+   Marketplace/HACS shows the version tag).
+2. Make any observable change on `integration` (or reuse the next planned
+   one), tag the tip `v0.1.0-dev.(N+1)` and publish it as a GitHub release
+   (unchecked pre-release).
+3. In Marketplace/HACS, open the repository → it should offer an **update**
+   to the new tag (use "Check for updates"/refresh if needed).
+4. Click **Update/Install**, then **restart HA** when the restart-required
+   issue appears (updates always need the restart; first installs do not).
+5. Verify **without touching any file**: the new version's behavior/entities
+   are live (e.g. the version shown matches the new tag; a change introduced
+   in that release is visible). No manual copying may be needed at any point.
+6. Roll back (optional): ⋮ → reinstall/choose the previous version tag →
+   restart → old version live again.
+
+## 8. Path B — manual-copy fallback (works while the repo stays private)
+
+Literal steps (Home Assistant developer docs: copy the integration folder
+into `/config/custom_components/`, restart HA):
+
+1. Get the code onto the server. If the repo is private, git will prompt for
+   credentials — username `Yobbo69`, password `<YOUR_GITHUB_PAT>` (your
+   token, typed only into the server's prompt; see §0.3):
+   ```bash
+   git clone --depth 1 --branch integration https://github.com/Yobbo69/goodwe-eha-g20-local.git /tmp/goodwe-src
+   ```
+   (Alternatively: GitHub → Code → Download ZIP on the `integration` branch,
+   then unzip on the server. No token needed if you are logged in via the
+   browser.)
+2. Copy the integration folder into the HA config directory:
+   ```bash
+   cp -r /tmp/goodwe-src/custom_components/goodwe_eha <config>/custom_components/
+   ```
+   Create `<config>/custom_components/` if it does not exist.
+3. **Restart Home Assistant** (custom components are detected at startup;
+   the GUI restart under Settings → System → Restart is sufficient).
+4. Add the integration via the UI exactly as in §3 (checks 3.1–3.4 apply).
+5. Update path for manual installs: repeat steps 1–3 with the new tag/commit
+   (there is no HACS update button on this path — that is precisely what §7
+   validates for the HACS path).
+
+## 9. Teardown (if the field test is abandoned)
+
+1. Settings → Devices & services → the GoodWe EHA G20 entry → **Delete**.
+2. HACS/Marketplace path: repository page → ⋮ → **Remove** (deletes
+   `<config>/custom_components/goodwe_eha/`). Manual path: delete the folder
+   yourself.
+3. Restart HA.
+
+---
+
+## Sign-off
+
+| Section | Check | Result (pass/fail + date) |
+|---|---|---|
+| 1 | Custom repository added | |
+| 2 | Files installed | |
+| 3.1–3.4 | Config-flow checks | |
+| 4.1–4.4 | Runtime checks | |
+| 5 | Plausibility ranges | |
+| 6 | Multi-hour soak | |
+| 7 | Update path (HACS) | |
+| 8 | Manual-copy fallback (if used) | |
+
+---
+
+## Sources (verified 2026-12-21)
+
+- HACS custom-repository flow: https://www.hacs.xyz/docs/faq/custom_repositories/
+- HACS private-repository constraint: https://www.hacs.xyz/docs/faq/private_repositories/
+- HACS integration repository requirements (layout, manifest keys, brand
+  assets): https://www.hacs.xyz/docs/publish/integration/
+- HACS general requirements + hacs.json keys + "Versions" (releases vs tags,
+  default-branch fallback): https://www.hacs.xyz/docs/publish/start/
+- HACS 2026.11 → Marketplace transition: https://www.hacs.xyz/docs/use/configuration/basic/
+- HACS source (hacs/integration@main): `custom_components/hacs/utils/validate.py`
+  (hacs.json + manifest schemas), `custom_components/hacs/repositories/base.py`
+  (`version_to_download`, `can_download`, release/prerelease handling,
+  `async_post_installation` restart semantics in
+  `repositories/integration.py`).
+- Home Assistant core @2026.12.0: `homeassistant/package_constraints.txt`
+  (`pymodbus==3.13.1` pin — "This ensures all use the same version"),
+  `homeassistant/components/marketplace/strings.json`
+  (GitHub connection "only reads public information"),
+  `marketplace/websocket/repositories.py` (`marketplace/repositories/add` —
+  URL + category only, no token field), `script/hassfest/manifest.py` +
+  `packages/hassfest/hassfest/model.py` (manifest rules — see
+  `docs/packaging-validation.md`).
+- Manual custom-integration install: https://developers.home-assistant.io/docs/development_tips
+- Marketplace/HACS pre-release switch flow (community-verified on current
+  Marketplace): https://github.com/BottlecapDave/HomeAssistant-OctopusEnergy/blob/develop/_docs/faq.md

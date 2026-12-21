@@ -1,0 +1,228 @@
+"""Config flow behaviour (HA-level, PHACC): connectivity check on submit,
+defaults per convention (502 / 247), duplicate-host abort.
+
+Verified against the fake Modbus TCP dongle (tests/fake_slave.py) and an
+unreachable loopback port.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+from pathlib import Path
+
+import probatio
+import pytest
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.goodwe_eha.const import (
+    CONF_HOST,
+    CONF_PORT,
+    CONF_UNIT_ID,
+    DEFAULT_PORT,
+    DEFAULT_UNIT_ID,
+    DOMAIN,
+)
+
+
+@pytest.fixture
+async def dongle():
+    from .test_coordinator import Dongle
+
+    d = Dongle()
+    await d.start()
+    yield d
+    await d.close()
+
+
+def unreachable_port() -> int:
+    """A loopback port with nothing listening (bind then release)."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+async def test_form_offers_convention_defaults(hass):
+    """Port defaults to 502 and unit id to 247 on the presented form."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    assert result["type"] is FlowResultType.FORM
+
+    schema = result["data_schema"].schema
+    defaults = {}
+    for key in schema:
+        default = getattr(key, "default", None)
+        if callable(default):
+            value = default()
+            if value is not probatio.UNDEFINED:
+                defaults[getattr(key, "schema", None)] = value
+    assert defaults.get(CONF_PORT) == DEFAULT_PORT == 502
+    assert defaults.get(CONF_UNIT_ID) == DEFAULT_UNIT_ID == 247
+
+
+async def test_config_flow_rejects_unreachable_dongle(hass):
+    """An unreachable host/port is rejected with a clear cannot_connect error."""
+    port = unreachable_port()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_HOST: "127.0.0.1", CONF_PORT: port, CONF_UNIT_ID: 247},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    # Submitted values are preserved as suggested values for easy correction.
+    suggested = {
+        getattr(key, "schema", None): key.description.get("suggested_value")
+        for key in result["data_schema"].schema
+        if getattr(key, "description", None)
+    }
+    assert suggested == {CONF_HOST: "127.0.0.1", CONF_PORT: port, CONF_UNIT_ID: 247}
+
+
+async def test_config_flow_accepts_valid_dongle(dongle, hass):
+    """A dongle that answers Modbus TCP is accepted; entry data is kept."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_HOST: dongle.host, CONF_PORT: dongle.port, CONF_UNIT_ID: 247},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_HOST: dongle.host,
+        CONF_PORT: dongle.port,
+        CONF_UNIT_ID: 247,
+    }
+    assert dongle.host in result["title"]
+
+
+async def test_config_flow_strips_host_whitespace(dongle, hass):
+    """Leading/trailing whitespace around host is stripped before storage."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_HOST: f"  {dongle.host}  ", CONF_PORT: dongle.port, CONF_UNIT_ID: 247},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_HOST] == dongle.host
+    assert result["title"] == f"GoodWe EHA G20 ({dongle.host})"
+
+
+async def test_config_flow_rejects_dongle_that_is_not_modbus(hass, dongle):
+    """TCP-open but not answering Modbus is still rejected (check is at
+    Modbus level, not just connect level)."""
+
+    # A plain TCP server that accepts and never speaks Modbus. It exits as
+    # soon as the client hangs up, so teardown doesn't wait on a sleep.
+    async def silent(reader, writer):
+        await reader.read()
+        writer.close()
+
+    server = await asyncio.start_server(silent, dongle.host, 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "user"}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_HOST: dongle.host, CONF_PORT: port, CONF_UNIT_ID: 247},
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "cannot_connect"}
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def test_config_flow_rejects_modbus_exception_response(dongle, hass):
+    """A dongle answering FC03 with a Modbus exception is rejected."""
+    dongle.slave.mode = "exc"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_HOST: dongle.host, CONF_PORT: dongle.port, CONF_UNIT_ID: 247},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+
+@pytest.mark.parametrize(
+    "user_input",
+    [
+        {CONF_HOST: "   ", CONF_PORT: 502, CONF_UNIT_ID: 247},
+        {CONF_HOST: "127.0.0.1", CONF_PORT: 0, CONF_UNIT_ID: 247},
+        {CONF_HOST: "127.0.0.1", CONF_PORT: 65536, CONF_UNIT_ID: 247},
+        {CONF_HOST: "127.0.0.1", CONF_PORT: 502, CONF_UNIT_ID: 0},
+        {CONF_HOST: "127.0.0.1", CONF_PORT: 502, CONF_UNIT_ID: 248},
+    ],
+)
+async def test_config_flow_rejects_invalid_schema_inputs(hass, user_input):
+    """Blank host and out-of-range port/unit_id are rejected by the schema."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    with pytest.raises(InvalidData):
+        await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
+
+
+async def test_config_flow_duplicate_host_aborts(dongle, hass):
+    """The same dongle host cannot be configured twice."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=dongle.host,
+        data={CONF_HOST: dongle.host, CONF_PORT: dongle.port, CONF_UNIT_ID: 247},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "user"},
+        data={CONF_HOST: dongle.host, CONF_PORT: dongle.port, CONF_UNIT_ID: 247},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_config_flow_duplicate_host_case_and_whitespace_insensitive(hass):
+    """Duplicate detection normalizes host case and surrounding whitespace."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="dongle.local",
+        data={CONF_HOST: "dongle.local", CONF_PORT: 502, CONF_UNIT_ID: 247},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "user"},
+        data={CONF_HOST: "  DONGLE.LOCAL ", CONF_PORT: 502, CONF_UNIT_ID: 247},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+def test_translations_define_cannot_connect_error_and_exception():
+    """strings.json and translations/en.json match and define required keys."""
+    component_dir = Path("custom_components/goodwe_eha")
+    strings_text = (component_dir / "strings.json").read_text(encoding="utf-8")
+    en_text = (component_dir / "translations" / "en.json").read_text(encoding="utf-8")
+    assert strings_text == en_text
+
+    data = json.loads(strings_text)
+    form_error = data["config"]["error"]["cannot_connect"]
+    exc_message = data["exceptions"]["cannot_connect"]["message"]
+    assert isinstance(form_error, str)
+    assert form_error.strip()
+    assert isinstance(exc_message, str)
+    assert exc_message.strip()
