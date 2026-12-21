@@ -49,10 +49,9 @@ BATTERY_MODES = {0: "none", 1: "standby", 2: "discharging", 3: "charging"}
 PV_POWER_ADDRESS = 35301  # uint32 W (observed 2435..2446)
 INVERTER_POWER_ADDRESS = 35137  # int32 W (observed 1496..1719)
 GRID_EXCHANGE_ADDRESS = 35139  # int32 W (observed -128..+33)
-# SIGN CONVENTION PENDING CROSS-CHECK vs the SEMS app (ticket #2): the
-# official map calls 35139 "Total on-grid active power"; whether positive
-# means import or export on this installation is not yet field-confirmed.
-# Flagged in the entity description until cross-checked.
+# SIGN CONFIRMED 2026-12-21 (ticket #2 field test): positive = export,
+# negative = import — a live probe read +6009 W during an owner-verified
+# ~6 kW export, and the meter total (36025) agreed at +6027 W.
 
 # --- Slow tier (~10 s, independently configurable) -----------------------
 WORK_MODE_ADDRESS = 35187  # enum, observed 1 = on-grid
