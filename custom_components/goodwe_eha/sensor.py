@@ -18,8 +18,8 @@ amended 2026-12-21) — the rest of the build follows them:
   unknown-code fallback stays visible instead of tripping HA's strict
   options validation.
 * Sign conventions are documented in entity descriptions: battery power
-  negative = charge; grid-exchange sign is flagged PENDING cross-check
-  against the SEMS app (ticket #2).
+  negative = charge; grid exchange positive = export, negative = import
+  (confirmed 2026-12-21, ticket #2 field test).
 
 Availability follows each entity's own tier coordinator: after 3
 consecutive read failures on that tier the entity goes unavailable and
@@ -314,10 +314,10 @@ class WorkModeSensor(_TierSensor):
 class GridExchangeSensor(_TierSensor):
     """Grid exchange power (35139, int32 W).
 
-    Sign convention PENDING cross-check against the SEMS app (ticket #2):
-    the official map calls this "Total on-grid active power"; whether
-    positive means import or export on this installation is not yet
-    field-confirmed. Flagged in the entity description until then.
+    Sign convention confirmed 2026-12-21 (ticket #2 field test):
+    positive = export, negative = import — a live probe read +6009 W
+    during an owner-verified ~6 kW export, and the meter total (36025)
+    agreed at +6027 W.
     """
 
     _attr_device_class = SensorDeviceClass.POWER

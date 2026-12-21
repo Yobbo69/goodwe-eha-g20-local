@@ -203,16 +203,18 @@ class TestFastTierEntities:
         state = hass.states.get(BATTERY_CURRENT_ENTITY_ID)
         assert state.attributes["device_class"] == "current"
 
-    async def test_grid_exchange_sign_flagged_in_description(self, hass, dongle):
-        """Ticket #2: the grid-exchange sign convention is pending
-        cross-check — the entity description must flag it."""
+    async def test_grid_exchange_sign_documented_in_description(self, hass, dongle):
+        """Ticket #2: the grid-exchange sign convention was confirmed
+        2026-12-21 (positive = export, negative = import) — the entity
+        description must document it and carry no PENDING flag."""
         await setup_entry(hass, dongle)
         # HA does not expose entity descriptions at runtime; the flag
         # lives in the strings.json translation.
         strings = json_loads_strings()
         grid = strings["entity"]["sensor"]["meter_grid_exchange"]
         desc = grid["description"].lower()
-        assert "pending" in desc and "cross-check" in desc
+        assert "export" in desc and "import" in desc
+        assert "pending" not in desc
         assert hass.states.get(GRID_EXCHANGE_ENTITY_ID) is not None
 
     async def test_battery_power_description_documents_sign(self, hass, dongle):
