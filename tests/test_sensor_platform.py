@@ -25,6 +25,7 @@ from custom_components.goodwe_eha.sensor import GoodWeSensorEntity
 
 from .helpers import BATTERY_MODEL, INVERTER_MODEL, json_loads_strings, setup_entry
 from .test_sensor_platform_ticket4 import ALL_NEW_ENTITY_IDS
+from .test_sensor_platform_ticket5 import CONFIG_ENTITY_IDS, DIAGNOSTIC_ENTITY_IDS
 
 # Entity ids established by the ticket #2 naming convention.
 SOC_ENTITY_ID = "sensor.battery_state_of_charge"
@@ -46,6 +47,8 @@ ALL_ENTITY_IDS = [
     WORK_MODE_ENTITY_ID,
     GRID_EXCHANGE_ENTITY_ID,
     *ALL_NEW_ENTITY_IDS,
+    *CONFIG_ENTITY_IDS,
+    *DIAGNOSTIC_ENTITY_IDS,
 ]
 
 

@@ -112,7 +112,9 @@ class TestNewEntityShape:
             for e in ent_reg.entities.values()
             if e.config_entry_id == entry.entry_id
         )
-        assert len(entry_entities) == 8 + len(ALL_NEW_ENTITY_IDS)
+        # 8 original + 44 ticket #4 + 50 ticket #5 (15 config/status +
+        # 35 undocumented diagnostic; see test_sensor_platform_ticket5).
+        assert len(entry_entities) == 8 + len(ALL_NEW_ENTITY_IDS) + 50
         assert len(set(entry_entities)) == len(entry_entities)
 
 
