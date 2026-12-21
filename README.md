@@ -80,7 +80,7 @@ Register addresses and encodings were field-verified on the target device agains
 
 ## Contributing
 
-Bug reports, firmware-revision data points and scale cross-checks are all welcome as [issues](https://github.com/Yobbo69/goodwe-eha-g20-local/issues). Tests run on Windows and Linux (207 passing at the time of writing) via `python run_tests.py`; CI gates every push.
+Bug reports, firmware-revision data points and scale cross-checks are all welcome as [issues](https://github.com/Yobbo69/goodwe-eha-g20-local/issues). Tests run on Windows and Linux (231 passing at the time of writing) via `python run_tests.py`; CI gates every push.
 
 ## License
 
