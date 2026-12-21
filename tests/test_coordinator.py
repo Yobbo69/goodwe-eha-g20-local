@@ -27,8 +27,12 @@ from custom_components.goodwe_eha.const import (
     FAST_SCAN_INTERVAL,
     MAX_CONSECUTIVE_FAILURES,
     SOC_ADDRESS,
+    WORK_MODE_ADDRESS,
 )
-from custom_components.goodwe_eha.coordinator import GoodWeEhaCoordinator
+from custom_components.goodwe_eha.coordinator import (
+    GoodWeEhaCoordinator,
+    GoodWeFastCoordinator,
+)
 from custom_components.goodwe_eha.modbus import GoodWeModbusClient, GoodWeModbusError
 
 from .fake_slave import FakeGoodWeSlave
@@ -109,19 +113,45 @@ async def dongle():
 
 
 async def test_soc_decodes_as_plain_integer_percent(dongle, hass):
-    """SOC at decimal address 37007 decodes to the seeded integer 49."""
+    """SOC at decimal address 37007 decodes to the seeded integer 49.
+
+    Adapted for the ticket #2 amendment: SOC now rides the slow tier, so
+    one cycle reads two exact-address registers (SOC + work mode) — still
+    no block walks, no FC04.
+    """
     coordinator = dongle.coordinator(hass)
     await coordinator.async_config_entry_first_refresh()
 
     assert coordinator.data["soc"] == 49
-    # Exact-address FC03 batch only — no block walks, no FC04.
-    assert dongle.slave.received_requests == [(DEFAULT_UNIT_ID, SOC_ADDRESS, 1)]
+    # Exact-address FC03 batches only — no block walks, no FC04.
+    assert dongle.slave.received_requests == [
+        (DEFAULT_UNIT_ID, SOC_ADDRESS, 1),
+        (DEFAULT_UNIT_ID, WORK_MODE_ADDRESS, 1),
+    ]
     assert SOC_ADDRESS == 37007
 
 
 async def test_fast_tier_cadence_is_two_seconds(dongle, hass):
-    """The coordinator polls on the fast tier (~2 s)."""
-    coordinator = dongle.coordinator(hass)
+    """The fast-tier coordinator polls on the fast tier (~2 s).
+
+    Adapted for the ticket #2 amendment: SOC moved to the slow tier, so
+    the cadence test builds the fast-tier coordinator directly (the
+    dongle helper's default coordinator is now the slow tier).
+    """
+    client = dongle.client()
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: dongle.host,
+            CONF_PORT: dongle.port,
+            CONF_UNIT_ID: DEFAULT_UNIT_ID,
+        },
+        state=ConfigEntryState.SETUP_IN_PROGRESS,
+    )
+    coordinator = GoodWeFastCoordinator(
+        hass, client, config_entry=entry, backoff_base=0.05, backoff_max=0.2
+    )
+    dongle._coordinators.append(coordinator)
     await coordinator.async_config_entry_first_refresh()
 
     assert coordinator.update_interval == timedelta(seconds=FAST_SCAN_INTERVAL)
