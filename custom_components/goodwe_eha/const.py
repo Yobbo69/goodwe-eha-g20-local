@@ -23,6 +23,8 @@ CONF_UNIT_ID = "unit_id"
 # served via FC03 holding registers as a plain integer percent.
 # Field-verified on the physical device 2026-12-21 (observed 49 %).
 SOC_ADDRESS = 37007
+SOC_MIN_PERCENT = 0
+SOC_MAX_PERCENT = 100
 
 # Fail-safe: after MAX_CONSECUTIVE_FAILURES consecutive read failures the
 # sensor goes unavailable and the client reconnects with backoff. Stale
