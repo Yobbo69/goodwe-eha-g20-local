@@ -199,11 +199,16 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
         """Read the three fast-tier batches and decode every value."""
         # The client guarantees exact payload lengths (short reads raise),
         # so plain offset slicing below is safe.
+        #
+        # AC block: inverter power (35137, int32) through grid exchange
+        # (35139, int32) — 35137..35140 inclusive, derived from the
+        # addresses so the read plan can never drift from the constants.
+        ac_count = (GRID_EXCHANGE_ADDRESS - INVERTER_POWER_ADDRESS) + 2
         battery = await self._client.read_holding_registers(
             BATTERY_BLOCK_ADDRESS, BATTERY_BLOCK_COUNT
         )
         ac = await self._client.read_holding_registers(
-            INVERTER_POWER_ADDRESS, 4  # 35137..35140: inverter + grid power
+            INVERTER_POWER_ADDRESS, ac_count
         )
         pv = await self._client.read_holding_registers(PV_POWER_ADDRESS, 2)
 
@@ -212,6 +217,8 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
         current_off = BATTERY_CURRENT_ADDRESS - BATTERY_BLOCK_ADDRESS
         power_off = BATTERY_POWER_ADDRESS - BATTERY_BLOCK_ADDRESS
         mode_off = BATTERY_MODE_ADDRESS - BATTERY_BLOCK_ADDRESS
+        # Offset of grid exchange within the AC block 35137..35140.
+        grid_off = GRID_EXCHANGE_ADDRESS - INVERTER_POWER_ADDRESS
         return {
             DATA_KEY_BATTERY_CURRENT: int16_scaled(
                 battery[current_off : current_off + 1], BATTERY_CURRENT_SCALE
@@ -222,8 +229,8 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
             DATA_KEY_BATTERY_MODE: enum_label(battery[mode_off], BATTERY_MODES),
             # AC block 35137..35140: inverter power (int32) then grid
             # exchange (int32).
-            DATA_KEY_INVERTER_POWER: int32_signed(ac[0:2]),
-            DATA_KEY_GRID_EXCHANGE: int32_signed(ac[2:4]),
+            DATA_KEY_INVERTER_POWER: int32_signed(ac[0:grid_off]),
+            DATA_KEY_GRID_EXCHANGE: int32_signed(ac[grid_off : grid_off + 2]),
             DATA_KEY_PV_POWER: uint32(pv),
         }
 
