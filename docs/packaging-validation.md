@@ -14,10 +14,15 @@ target; the test env resolves/installs `pymodbus` 3.16.3 against the
 `>=3.11.2` floor in `requirements_test.txt`).
 
 **Result at ticket-#3 time: 28/28 checks passed** (after the fixes listed
-in §4). The same run also exercises the real Home Assistant loader path, so
-"it validates" means real HA 2026.10.4 code discovered and loaded the
-integration from a temp config directory laid out exactly like a HACS
-install (`<config>/custom_components/goodwe_eha/`).
+in §4). Post-ticket-#4 review added hassfest-parity translation validation
+(Section 7 of `scripts/validate_packaging.py`), switched the script to
+`probatio` directly, fixed the requirements satisfaction check to assert
+`satisfies` for every entry in `manifest.json`, and added
+`.github/workflows/ci.yml` running pytest, `validate_packaging.py`, and
+`home-assistant/actions/hassfest`. The same run also exercises the real Home
+Assistant loader path, so "it validates" means real HA 2026.10.4 code
+discovered and loaded the integration from a temp config directory laid out
+exactly like a HACS install (`<config>/custom_components/goodwe_eha/`).
 
 ## 1. Repository layout
 
