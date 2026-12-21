@@ -110,6 +110,67 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     37076: 942,  # BMS rated capacity RAW (9.42 vs 94.2 kWh unresolved)
     37080: 0xFFFF,  # BMS power RAW FFFFF996, high word
     37081: 0xF996,  # BMS power RAW FFFFF996, low word
+    # --- Ticket #5 config/status (field-observed 2026-12-21, vault
+    # Appendix A.2/A.4; types per the official EMS map transcriptions,
+    # see const.py citations). Read-only — the fake slave never answers
+    # writes, and v1 ships no writable entity. ---
+    42000: 1,  # EMS mode A (1 = Auto/self-use)
+    42001: 0x0000,  # EMS setpoint A 0 W, high word (uint32)
+    42002: 0x0000,  # EMS setpoint A 0 W, low word
+    42003: 1,  # export limit enable A (1 = Enabled)
+    42004: 0x0000,  # export limit A 6000 W, high word (int32)
+    42005: 0x1770,  # export limit A 6000 W, low word
+    47000: 0,  # work-mode setting (0 = General/self-use)
+    47505: 10,  # EMS fallback mode (10 = Keep last mode)
+    47509: 1,  # export limit enable B (1 = Enabled)
+    47510: 6000,  # export limit B 6000 W (int16)
+    47511: 1,  # EMS mode B (1 = Auto/self-use)
+    47512: 0,  # EMS setpoint B 0 W (uint16)
+    47545: 0,  # fast-charge enable (0 = Disabled)
+    47546: 100,  # fast-charge stop SOC 100 %
+    45350: 942,  # battery capacity config RAW (suspect mislabel, "Ah")
+    45356: 5,  # battery min-SOC config 5 %
+    # --- Ticket #5 diagnostic subset: the 35 addresses that MOVED during
+    # the 2026-12-21 9-snapshot capture of the undocumented regions
+    # (48901-49014, 60001-60255). Seeded with one observed sample each
+    # (mode where one existed, else median) — these registers genuinely
+    # move, so the seed is a placeholder, not a stable value. The ~330
+    # static region addresses are deliberately NOT seeded (not polled).
+    48920: 860,
+    48921: 42,
+    48922: 3519,
+    48923: 38,
+    48924: 1101,
+    48925: 34,
+    48928: 3864,
+    48930: 2431,
+    48933: 97,
+    48936: 2426,
+    48939: 96,
+    48940: 2450,
+    48943: 70,
+    48946: 4,
+    48947: 3,
+    48949: 4166,
+    48979: 2165,
+    48980: 1611,
+    48981: 1501,
+    48982: 10000,
+    48983: 10000,
+    48985: 0,
+    60072: 96,
+    60073: 96,
+    60080: 2426,
+    60084: 1546,
+    60086: 5000,
+    60088: 2099,
+    60090: 64307,
+    60092: 64537,
+    60095: 56392,
+    60103: 486,
+    60104: 504,
+    60106: 315,
+    60190: 0,
 }
 
 

@@ -1,6 +1,7 @@
-"""Sensor platform: three role devices carrying fast- and slow-tier entities.
+"""Sensor platform: three role devices carrying fast-, slow- and
+diagnostic-tier entities.
 
-Entity-naming / device-assignment conventions (tickets #2 and #4):
+Entity-naming / device-assignment conventions (tickets #2, #4 and #5):
 
 * Devices are assigned by physical role: **Inverter**, **Battery**,
   **Meter**. Device identifiers are ``(DOMAIN, "{entry_id}_{role}")``;
@@ -12,11 +13,11 @@ Entity-naming / device-assignment conventions (tickets #2 and #4):
 * The ticket-#1 SOC entity keeps its identity (unique id
   ``{entry_id}-battery-soc``, entity id ``sensor.battery_state_of_charge``)
   across the re-tier to slow — no duplicate SOC entity is ever created.
-* Enum sensors (battery mode, work mode) expose the decoded **label
-  string** as state (not an ENUM device class): the decode layer's
-  unknown-code fallback stays visible instead of tripping HA's strict
-  options validation.
-* All 52 sensors share a single ``GoodWeSensorEntityDescription`` table
+* Enum sensors (battery mode, work mode, ticket #5 config/status enums)
+  expose the decoded **label string** as state (not an ENUM device
+  class): the decode layer's unknown-code fallback stays visible instead
+  of tripping HA's strict options validation.
+* All 102 sensors share a single ``GoodWeSensorEntityDescription`` table
   and ``GoodWeSensorEntity`` class. Static provenance (register address,
   ``raw_only`` flag, and concise sign/uncertainty/anomaly notes) is
   exposed in ``extra_state_attributes`` and excluded from the recorder
@@ -26,11 +27,20 @@ Entity-naming / device-assignment conventions (tickets #2 and #4):
 * Meter energy totals (36015/36017) withhold ``state_class`` until their
   not-accumulating anomaly and unit are field-confirmed, preventing
   unverified readings from entering long-term statistics or the Energy
-  Dashboard.
+  Dashboard. Ticket #5 config/status entities follow the same rule: no
+  ``state_class`` on setpoints until field-confirmed as measurements.
+* Ticket #5 diagnostic entities (the 35 undocumented-region registers
+  that moved during the 2026-12-21 scan) carry
+  ``EntityCategory.DIAGNOSTIC`` and are **disabled by default**
+  (``entity_registry_enabled_default = False``); their names and note
+  attribute mark them undocumented, and they read raw U16 (no scale
+  guessed).
 
 Availability follows each entity's own tier coordinator: after 3
 consecutive read failures on that tier the entity goes unavailable and
-the last value is no longer served (never stale-as-fresh).
+the last value is no longer served (never stale-as-fresh). The
+diagnostic tier's budget is isolated from the slow tier, so undocumented-
+region drift never blanks config/status or core telemetry.
 """
 
 from __future__ import annotations
@@ -45,6 +55,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    EntityCategory,
     PERCENTAGE,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
@@ -59,7 +70,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     BACKUP_LOAD_POWER_ADDRESS,
+    BATTERY_CAPACITY_CONFIG_ADDRESS,
     BATTERY_CURRENT_ADDRESS,
+    BATTERY_MIN_SOC_CONFIG_ADDRESS,
     BATTERY_MODE_ADDRESS,
     BATTERY_POWER_ADDRESS,
     BMS_MAX_CHARGE_CURRENT_ADDRESS,
@@ -67,7 +80,20 @@ from .const import (
     BMS_POWER_ADDRESS,
     BMS_RATED_CAPACITY_ADDRESS,
     BMS_SOH_ADDRESS,
+    DIAGNOSTIC_ADDRESSES,
+    DIAGNOSTIC_UNDOCUMENTED_NOTE,
     DOMAIN,
+    EMS_FALLBACK_MODE_ADDRESS,
+    EMS_MODE_A_ADDRESS,
+    EMS_MODE_B_ADDRESS,
+    EMS_POWER_SET_A_ADDRESS,
+    EMS_POWER_SET_B_ADDRESS,
+    EXPORT_LIMIT_A_ADDRESS,
+    EXPORT_LIMIT_B_ADDRESS,
+    EXPORT_LIMIT_ENABLE_A_ADDRESS,
+    EXPORT_LIMIT_ENABLE_B_ADDRESS,
+    FAST_CHARGE_ENABLE_ADDRESS,
+    FAST_CHARGE_STOP_SOC_ADDRESS,
     GRID_EXCHANGE_ADDRESS,
     INVERTER_POWER_ADDRESS,
     METER_CURRENT_R_ADDRESS,
@@ -105,15 +131,19 @@ from .const import (
     S_PHASE_FREQUENCY_ADDRESS,
     S_PHASE_POWER_ADDRESS,
     S_PHASE_VOLTAGE_ADDRESS,
+    TOU_MASTER_SWITCH_ADDRESS,
     TOTAL_LOAD_POWER_ADDRESS,
     T_PHASE_CURRENT_ADDRESS,
     T_PHASE_FREQUENCY_ADDRESS,
     T_PHASE_POWER_ADDRESS,
     T_PHASE_VOLTAGE_ADDRESS,
     WORK_MODE_ADDRESS,
+    WORK_MODE_SETTING_ADDRESS,
 )
 from .coordinator import (
+    DATA_KEY_BATTERY_CAPACITY_CONFIG_RAW,
     DATA_KEY_BATTERY_CURRENT,
+    DATA_KEY_BATTERY_MIN_SOC_CONFIG,
     DATA_KEY_BATTERY_MODE,
     DATA_KEY_BATTERY_POWER,
     DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
@@ -121,6 +151,17 @@ from .coordinator import (
     DATA_KEY_BMS_POWER_RAW,
     DATA_KEY_BMS_RATED_CAPACITY_RAW,
     DATA_KEY_BMS_SOH,
+    DATA_KEY_EMS_FALLBACK_MODE,
+    DATA_KEY_EMS_MODE_A,
+    DATA_KEY_EMS_MODE_B,
+    DATA_KEY_EMS_POWER_SET_A,
+    DATA_KEY_EMS_POWER_SET_B,
+    DATA_KEY_EXPORT_LIMIT_A,
+    DATA_KEY_EXPORT_LIMIT_B,
+    DATA_KEY_EXPORT_LIMIT_ENABLE_A,
+    DATA_KEY_EXPORT_LIMIT_ENABLE_B,
+    DATA_KEY_FAST_CHARGE_ENABLE,
+    DATA_KEY_FAST_CHARGE_STOP_SOC,
     DATA_KEY_GRID_EXCHANGE,
     DATA_KEY_INVERTER_POWER,
     DATA_KEY_LOAD_BACKUP_RAW,
@@ -164,10 +205,13 @@ from .coordinator import (
     DATA_KEY_PV_POWER,
     DATA_KEY_RATED_POWER_RAW,
     DATA_KEY_SOC,
+    DATA_KEY_TOU_MASTER_SWITCH,
     DATA_KEY_WORK_MODE,
+    DATA_KEY_WORK_MODE_SETTING,
     GoodWeEhaConfigEntry,
     GoodWeEhaRuntimeData,
     GoodWeTierCoordinator,
+    diagnostic_data_key,
 )
 
 # Coordinators handle all polling, so no entity-level parallel updates needed.
@@ -183,7 +227,7 @@ _ROLE_MODELS = {"battery": BATTERY_MODEL, "inverter": INVERTER_MODEL}
 class GoodWeSensorEntityDescription(SensorEntityDescription):
     """Static metadata for one GoodWe EHA G20 sensor entity."""
 
-    tier: Literal["fast", "slow"]
+    tier: Literal["fast", "slow", "diagnostic"]
     role: Literal["battery", "inverter", "meter"]
     data_key: str
     register: int
@@ -433,6 +477,31 @@ def _meter_vi_descriptions() -> tuple[GoodWeSensorEntityDescription, ...]:
     )
 
 
+def _diagnostic_descriptions() -> tuple[GoodWeSensorEntityDescription, ...]:
+    """One diagnostic entity per undocumented register (ticket #5).
+
+    Every entity is DIAGNOSTIC-category and disabled by default: the
+    regions are undocumented (no official map entry), the values moved
+    during the 2026-12-21 multi-sample scan, and the raw U16 scale is
+    unknown — they must never appear in a default dashboard or in
+    automations until field-confirmed.
+    """
+    return tuple(
+        GoodWeSensorEntityDescription(
+            key=f"diag_{addr}",
+            translation_key=f"inverter_diag_{addr}",
+            tier="diagnostic",
+            role="inverter",
+            data_key=diagnostic_data_key(addr),
+            register=addr,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+            note=DIAGNOSTIC_UNDOCUMENTED_NOTE,
+        )
+        for addr in DIAGNOSTIC_ADDRESSES
+    )
+
+
 # Ordered with Inverter first so the parent device exists before Battery
 # and Meter reference it via `via_device`.
 SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
@@ -493,6 +562,124 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         DATA_KEY_LOAD_TOTAL_RAW,
         TOTAL_LOAD_POWER_ADDRESS,
         "Raw-only: official int32 W contradicts observed house load; unconfirmed.",
+    ),
+    # --- Inverter config/status (ticket #5, read-only, slow tier) --------
+    # Setpoints/config values carry NO state_class until field-confirmed
+    # as measurements (meter-energy precedent): they must not enter LTS
+    # statistics unverified. v1 ships no writable entity anywhere.
+    GoodWeSensorEntityDescription(
+        key="ems_mode_a",
+        translation_key="inverter_ems_mode_a",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_EMS_MODE_A,
+        register=EMS_MODE_A_ADDRESS,
+    ),
+    GoodWeSensorEntityDescription(
+        key="ems_power_set_a",
+        translation_key="inverter_ems_power_set_a",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_EMS_POWER_SET_A,
+        register=EMS_POWER_SET_A_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+    ),
+    GoodWeSensorEntityDescription(
+        key="export_limit_enable_a",
+        translation_key="inverter_export_limit_enable_a",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_EXPORT_LIMIT_ENABLE_A,
+        register=EXPORT_LIMIT_ENABLE_A_ADDRESS,
+    ),
+    GoodWeSensorEntityDescription(
+        key="export_limit_a",
+        translation_key="inverter_export_limit_a",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_EXPORT_LIMIT_A,
+        register=EXPORT_LIMIT_A_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+    ),
+    GoodWeSensorEntityDescription(
+        key="work_mode_setting",
+        translation_key="inverter_work_mode_setting",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_WORK_MODE_SETTING,
+        register=WORK_MODE_SETTING_ADDRESS,
+    ),
+    GoodWeSensorEntityDescription(
+        key="ems_fallback_mode",
+        translation_key="inverter_ems_fallback_mode",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_EMS_FALLBACK_MODE,
+        register=EMS_FALLBACK_MODE_ADDRESS,
+    ),
+    GoodWeSensorEntityDescription(
+        key="export_limit_enable_b",
+        translation_key="inverter_export_limit_enable_b",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_EXPORT_LIMIT_ENABLE_B,
+        register=EXPORT_LIMIT_ENABLE_B_ADDRESS,
+    ),
+    GoodWeSensorEntityDescription(
+        key="export_limit_b",
+        translation_key="inverter_export_limit_b",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_EXPORT_LIMIT_B,
+        register=EXPORT_LIMIT_B_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+    ),
+    GoodWeSensorEntityDescription(
+        key="ems_mode_b",
+        translation_key="inverter_ems_mode_b",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_EMS_MODE_B,
+        register=EMS_MODE_B_ADDRESS,
+    ),
+    GoodWeSensorEntityDescription(
+        key="ems_power_set_b",
+        translation_key="inverter_ems_power_set_b",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_EMS_POWER_SET_B,
+        register=EMS_POWER_SET_B_ADDRESS,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+    ),
+    GoodWeSensorEntityDescription(
+        key="fast_charge_enable",
+        translation_key="inverter_fast_charge_enable",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_FAST_CHARGE_ENABLE,
+        register=FAST_CHARGE_ENABLE_ADDRESS,
+    ),
+    GoodWeSensorEntityDescription(
+        key="fast_charge_stop_soc",
+        translation_key="inverter_fast_charge_stop_soc",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_FAST_CHARGE_STOP_SOC,
+        register=FAST_CHARGE_STOP_SOC_ADDRESS,
+        native_unit_of_measurement=PERCENTAGE,
+    ),
+    GoodWeSensorEntityDescription(
+        key="tou_master_switch",
+        translation_key="inverter_tou_master_switch",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_TOU_MASTER_SWITCH,
+        register=TOU_MASTER_SWITCH_ADDRESS,
+        note="TOU time-group registers (47547+) are NOT exposed: per-installation semantics, app-reflection lag.",
     ),
     # --- Battery device (fast + slow) ------------------------------------
     GoodWeSensorEntityDescription(
@@ -581,6 +768,24 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         BMS_POWER_ADDRESS,
         "Raw-only: official U32 W kept; earlier signed reading contradicted map type; unconfirmed.",
     ),
+    # --- Battery config/status (ticket #5, read-only, slow tier) ---------
+    _raw_desc(
+        "battery",
+        "capacity_config_raw",
+        "battery_capacity_config_raw",
+        DATA_KEY_BATTERY_CAPACITY_CONFIG_RAW,
+        BATTERY_CAPACITY_CONFIG_ADDRESS,
+        "Raw-only: official 'Ah' label suspect-mislabelled (same 942 as 37076, raw drifted 942->9420, 'Ah' implausible for a ~9 kWh pack); scale unresolved.",
+    ),
+    GoodWeSensorEntityDescription(
+        key="min_soc_config",
+        translation_key="battery_min_soc_config",
+        tier="slow",
+        role="battery",
+        data_key=DATA_KEY_BATTERY_MIN_SOC_CONFIG,
+        register=BATTERY_MIN_SOC_CONFIG_ADDRESS,
+        native_unit_of_measurement=PERCENTAGE,
+    ),
     # --- Meter device (fast + slow) --------------------------------------
     GoodWeSensorEntityDescription(
         key="grid_exchange",
@@ -620,6 +825,9 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
     ),
     *_meter_power_descriptions(),
     *_meter_vi_descriptions(),
+    # --- Diagnostic tier (ticket #5): undocumented regions, disabled by
+    # default, raw U16, marked undocumented in name + note attribute. ---
+    *_diagnostic_descriptions(),
 )
 
 
@@ -631,7 +839,11 @@ async def async_setup_entry(
     """Set up the GoodWe EHA sensors from a config entry."""
     del hass
     runtime: GoodWeEhaRuntimeData = entry.runtime_data
-    coordinators = {"fast": runtime.fast, "slow": runtime.slow}
+    coordinators = {
+        "fast": runtime.fast,
+        "slow": runtime.slow,
+        "diagnostic": runtime.diagnostic,
+    }
     async_add_entities(
         GoodWeSensorEntity(coordinators[desc.tier], entry, desc)
         for desc in SENSOR_DESCRIPTIONS

@@ -7,12 +7,17 @@ no block walks, FC04 dead).
 
 Slow tier (~10 s, independently configurable, ``GoodWeSlowCoordinator``):
 state of charge (re-tiered from fast by the ticket #2 amendment — SOC
-moves on the order of percent per minute), inverter work mode, and the
+moves on the order of percent per minute), inverter work mode, the
 ticket #4 telemetry groups (PV strings/MPPT, per-phase, loads, meter
-detail, BMS detail). Note for ticket #5: undocumented diagnostic regions
-(48901–49014, 60001–60255) should be isolated from this tier's failure
-budget (e.g., separate coordinator or per-batch isolation) so firmware
-drift in unverified regions never blanks core telemetry or SOC.
+detail, BMS detail), and the ticket #5 config/status registers.
+
+Diagnostic tier (``GoodWeDiagnosticCoordinator``, ticket #5): the
+undocumented regions 48901–49014 / 60001–60255, exposed as exactly the
+35 addresses that moved during the 2026-12-21 multi-sample capture. It
+is isolated from the slow tier's failure budget (per the ticket #5 note
+below, now implemented) so firmware drift in unverified regions never
+blanks core telemetry or SOC. Same ~10 s cadence as the slow tier; its
+entities are disabled by default.
 
 Fail-safe (per tier): after ``MAX_CONSECUTIVE_FAILURES`` (3) consecutive
 read failures the tier goes unavailable and backs off. Only transport
@@ -41,8 +46,10 @@ from .const import (
     BACKUP_LOAD_POWER_ADDRESS,
     BATTERY_BLOCK_ADDRESS,
     BATTERY_BLOCK_COUNT,
+    BATTERY_CAPACITY_CONFIG_ADDRESS,
     BATTERY_CURRENT_ADDRESS,
     BATTERY_CURRENT_SCALE,
+    BATTERY_MIN_SOC_CONFIG_ADDRESS,
     BATTERY_MODES,
     BATTERY_MODE_ADDRESS,
     BATTERY_POWER_ADDRESS,
@@ -55,6 +62,21 @@ from .const import (
     BMS_SOH_ADDRESS,
     DOMAIN,
     CURRENT_SCALE,
+    DIAGNOSTIC_READ_PLAN,
+    EMS_FALLBACK_MODE_ADDRESS,
+    EMS_FALLBACK_MODES,
+    EMS_MODES,
+    EMS_MODE_A_ADDRESS,
+    EMS_MODE_B_ADDRESS,
+    EMS_POWER_SET_A_ADDRESS,
+    EMS_POWER_SET_B_ADDRESS,
+    ENABLED_DISABLED,
+    EXPORT_LIMIT_A_ADDRESS,
+    EXPORT_LIMIT_B_ADDRESS,
+    EXPORT_LIMIT_ENABLE_A_ADDRESS,
+    EXPORT_LIMIT_ENABLE_B_ADDRESS,
+    FAST_CHARGE_ENABLE_ADDRESS,
+    FAST_CHARGE_STOP_SOC_ADDRESS,
     FAST_SCAN_INTERVAL,
     FREQUENCY_SCALE,
     GRID_EXCHANGE_ADDRESS,
@@ -82,6 +104,7 @@ from .const import (
     MPPT2_POWER_ADDRESS,
     MPPT3_POWER_ADDRESS,
     MPPT4_POWER_ADDRESS,
+    ON_OFF,
     PER_PHASE_BLOCK_ADDRESS,
     PER_PHASE_BLOCK_COUNT,
     PV1_CURRENT_ADDRESS,
@@ -112,6 +135,7 @@ from .const import (
     S_PHASE_FREQUENCY_ADDRESS,
     S_PHASE_POWER_ADDRESS,
     S_PHASE_VOLTAGE_ADDRESS,
+    TOU_MASTER_SWITCH_ADDRESS,
     TOTAL_LOAD_POWER_ADDRESS,
     T_PHASE_CURRENT_ADDRESS,
     T_PHASE_FREQUENCY_ADDRESS,
@@ -120,13 +144,17 @@ from .const import (
     VOLTAGE_SCALE,
     WORK_MODES,
     WORK_MODE_ADDRESS,
+    WORK_MODE_SETTING_ADDRESS,
+    WORK_MODE_SETTINGS,
 )
 from .decode import (
     enum_label,
     float32,
     int16_scaled,
+    int16_signed,
     int32_signed,
     raw_value,
+    uint16,
     uint16_scaled,
     uint32,
 )
@@ -195,6 +223,26 @@ DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW = "bms_max_charge_current_raw"
 DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW = "bms_max_discharge_current_raw"
 DATA_KEY_BMS_RATED_CAPACITY_RAW = "bms_rated_capacity_raw"
 DATA_KEY_BMS_POWER_RAW = "bms_power_raw"
+
+# Ticket #5 config/status keys (slow tier, read-only sensors; observed
+# values 2026-12-21, vault Appendix A.2/A.4). The raw-only register
+# carries the "_raw" suffix (GLOSSARY); every other config key decodes
+# per confirmed official-map type/unit.
+DATA_KEY_EMS_MODE_A = "ems_mode_a"
+DATA_KEY_EMS_POWER_SET_A = "ems_power_set_a"
+DATA_KEY_EXPORT_LIMIT_ENABLE_A = "export_limit_enable_a"
+DATA_KEY_EXPORT_LIMIT_A = "export_limit_a"
+DATA_KEY_WORK_MODE_SETTING = "work_mode_setting"
+DATA_KEY_EMS_FALLBACK_MODE = "ems_fallback_mode"
+DATA_KEY_EXPORT_LIMIT_ENABLE_B = "export_limit_enable_b"
+DATA_KEY_EXPORT_LIMIT_B = "export_limit_b"
+DATA_KEY_EMS_MODE_B = "ems_mode_b"
+DATA_KEY_EMS_POWER_SET_B = "ems_power_set_b"
+DATA_KEY_FAST_CHARGE_ENABLE = "fast_charge_enable"
+DATA_KEY_FAST_CHARGE_STOP_SOC = "fast_charge_stop_soc"
+DATA_KEY_TOU_MASTER_SWITCH = "tou_master_switch"
+DATA_KEY_BATTERY_CAPACITY_CONFIG_RAW = "battery_capacity_config_raw"
+DATA_KEY_BATTERY_MIN_SOC_CONFIG = "battery_min_soc_config"
 
 
 class GoodWeTierCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -403,6 +451,19 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
       * 37076 x1   — BMS rated capacity (RAW-ONLY uint16)
       * 37080 x2   — BMS power (RAW-ONLY)
 
+    Ticket #5 config/status batches (read-only; exact addresses only,
+    every address answered the 2026-12-21 field scan or documented-map
+    probe):
+      * 42000 x3   — EMS mode A (enum) + EMS setpoint A (uint32 W)
+      * 42003 x3   — export limit enable A (enum) + limit A (int32 W)
+      * 47000 x1   — work-mode setting (enum)
+      * 47505 x1   — EMS fallback mode (enum)
+      * 47509 x4   — export limit enable/value B + EMS mode/setpoint B
+      * 47545 x2   — fast-charge enable (enum) + stop SOC (uint16 %)
+      * 47612 x1   — TOU master switch (enum)
+      * 45350 x1   — battery capacity config (RAW-ONLY)
+      * 45356 x1   — battery min-SOC config (uint16 %)
+
     SOC validation is unchanged: an out-of-range SOC (e.g. the 0xFFFF
     fill sentinel) raises GoodWeModbusError and spends the tier's
     failure budget like any read failure.
@@ -455,6 +516,37 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         bms_power = await self._client.read_holding_registers(
             BMS_POWER_ADDRESS, 2
         )
+
+        # Ticket #5 config/status batches — read-only, exact addresses,
+        # every address answered the 2026-12-21 field scan or
+        # documented-map probe (ADR-0002: no block walks, no FC04).
+        ems_a = await self._client.read_holding_registers(
+            EMS_MODE_A_ADDRESS, 3
+        )  # 42000 mode A + 42001..42002 setpoint A (U32 W)
+        export_a = await self._client.read_holding_registers(
+            EXPORT_LIMIT_ENABLE_A_ADDRESS, 3
+        )  # 42003 enable + 42004..42005 limit (S32 W)
+        work_setting = await self._client.read_holding_registers(
+            WORK_MODE_SETTING_ADDRESS, 1
+        )  # 47000 work-mode setting
+        fallback = await self._client.read_holding_registers(
+            EMS_FALLBACK_MODE_ADDRESS, 1
+        )  # 47505 EMS fallback mode
+        export_b = await self._client.read_holding_registers(
+            EXPORT_LIMIT_ENABLE_B_ADDRESS, 4
+        )  # 47509..47512 export B + EMS mode/setpoint B
+        fast_charge = await self._client.read_holding_registers(
+            FAST_CHARGE_ENABLE_ADDRESS, 2
+        )  # 47545 enable + 47546 stop SOC
+        tou = await self._client.read_holding_registers(
+            TOU_MASTER_SWITCH_ADDRESS, 1
+        )  # 47612 TOU master switch
+        capacity_cfg = await self._client.read_holding_registers(
+            BATTERY_CAPACITY_CONFIG_ADDRESS, 1
+        )  # 45350 capacity config (RAW-ONLY)
+        min_soc_cfg = await self._client.read_holding_registers(
+            BATTERY_MIN_SOC_CONFIG_ADDRESS, 1
+        )  # 45356 min-SOC config
 
         def off(addr: int, block_addr: int) -> int:
             """Offset of `addr` within the block starting at block_addr."""
@@ -642,7 +734,86 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             # reading of the observed words is plausible but the
             # official map contradicts it — unconfirmed, ships raw.
             DATA_KEY_BMS_POWER_RAW: raw_value(bms_power),
+            # Ticket #5 config/status (read-only; enum labels per the
+            # official EMS map transcriptions, see const.py citations).
+            DATA_KEY_EMS_MODE_A: enum_label(ems_a[0], EMS_MODES),
+            DATA_KEY_EMS_POWER_SET_A: uint32(ems_a[1:3]),
+            DATA_KEY_EXPORT_LIMIT_ENABLE_A: enum_label(
+                export_a[0], ENABLED_DISABLED
+            ),
+            DATA_KEY_EXPORT_LIMIT_A: int32_signed(export_a[1:3]),
+            DATA_KEY_WORK_MODE_SETTING: enum_label(
+                work_setting[0], WORK_MODE_SETTINGS
+            ),
+            DATA_KEY_EMS_FALLBACK_MODE: enum_label(
+                fallback[0], EMS_FALLBACK_MODES
+            ),
+            DATA_KEY_EXPORT_LIMIT_ENABLE_B: enum_label(
+                export_b[0], ENABLED_DISABLED
+            ),
+            DATA_KEY_EXPORT_LIMIT_B: int16_signed(export_b[1:2]),
+            DATA_KEY_EMS_MODE_B: enum_label(export_b[2], EMS_MODES),
+            DATA_KEY_EMS_POWER_SET_B: uint16(export_b[3:4]),
+            DATA_KEY_FAST_CHARGE_ENABLE: enum_label(
+                fast_charge[0], ENABLED_DISABLED
+            ),
+            DATA_KEY_FAST_CHARGE_STOP_SOC: uint16(fast_charge[1:2]),
+            DATA_KEY_TOU_MASTER_SWITCH: enum_label(tou[0], ON_OFF),
+            # RAW-ONLY: the "Ah" label is suspect (same 942 as 37076,
+            # raw drifted 942->9420, "Ah" absurd for a ~9 kWh pack) —
+            # GLOSSARY raw-only rule, scale unresolved.
+            DATA_KEY_BATTERY_CAPACITY_CONFIG_RAW: raw_value(capacity_cfg),
+            DATA_KEY_BATTERY_MIN_SOC_CONFIG: uint16(min_soc_cfg),
         }
+
+
+def diagnostic_data_key(address: int) -> str:
+    """Data key of one undocumented diagnostic register (raw U16).
+
+    Single source of truth for the diagnostic tier and the sensor
+    platform's generated diagnostic descriptions.
+    """
+    return f"diag_{address}"
+
+
+class GoodWeDiagnosticCoordinator(GoodWeTierCoordinator):
+    """Diagnostic tier (ticket #5): undocumented regions, isolated budget.
+
+    Reads exactly the 35 addresses that MOVED during the 2026-12-21
+    9-snapshot capture (48901–49014: 22; 60001–60255: 13) as contiguous
+    exact-address runs — ``DIAGNOSTIC_READ_PLAN`` (ADR-0002: no block
+    walks, FC04 dead). The ~330 static region addresses are deliberately
+    not polled: they held constant across the capture, so polling them
+    adds wire traffic without information.
+
+    Isolation: this tier owns its failure budget, so firmware drift in
+    unverified regions (an EXC2 on one run, a timeout) can never blank
+    the fast/slow tiers or SOC. Cadence: slow-tier interval by default
+    (config registers and diagnostic regions are both the ~10 s class
+    per GLOSSARY). Values decode raw (U16) — the regions are
+    undocumented, so no scale or meaning is guessed.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        client: GoodWeModbusClient,
+        config_entry: ConfigEntry | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Diagnostic tier polls at SLOW_SCAN_INTERVAL unless overridden."""
+        kwargs.setdefault("name", f"{DOMAIN}_diag")
+        kwargs.setdefault("scan_interval", SLOW_SCAN_INTERVAL)
+        super().__init__(hass, client, config_entry=config_entry, **kwargs)
+
+    async def _async_read_tier(self) -> dict[str, Any]:
+        """Read every diagnostic run and expose the raw words."""
+        data: dict[str, Any] = {}
+        for base, count in DIAGNOSTIC_READ_PLAN:
+            registers = await self._client.read_holding_registers(base, count)
+            for offset, value in enumerate(registers):
+                data[diagnostic_data_key(base + offset)] = value
+        return data
 
 
 # Backwards-compatible alias: ticket #1 called the single coordinator
@@ -652,20 +823,24 @@ GoodWeEhaCoordinator = GoodWeSlowCoordinator
 
 @dataclass
 class GoodWeEhaRuntimeData:
-    """What the config entry carries at runtime: one client, two tiers.
+    """What the config entry carries at runtime: one client, three tiers.
 
-    Both tiers share ONE Modbus TCP client (a single connection to the
-    dongle; the client serializes reads with its lock).
+    All tiers share ONE Modbus TCP client (a single connection to the
+    dongle; the client serializes reads with its lock). The diagnostic
+    tier (ticket #5) keeps its own failure budget so undocumented-region
+    drift never blanks core telemetry.
     """
 
     client: GoodWeModbusClient
     fast: GoodWeFastCoordinator
     slow: GoodWeSlowCoordinator
+    diagnostic: GoodWeDiagnosticCoordinator
 
     async def async_shutdown(self) -> None:
-        """Stop both tiers and close the shared transport."""
+        """Stop all tiers and close the shared transport."""
         await self.fast.async_shutdown()
         await self.slow.async_shutdown()
+        await self.diagnostic.async_shutdown()
         await self.client.close()
 
 

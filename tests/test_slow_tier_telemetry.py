@@ -22,10 +22,17 @@ import pytest
 from custom_components.goodwe_eha.const import (
     BATTERY_BLOCK_ADDRESS,
     BATTERY_BLOCK_COUNT,
+    BATTERY_CAPACITY_CONFIG_ADDRESS,
+    BATTERY_MIN_SOC_CONFIG_ADDRESS,
     BMS_BLOCK_ADDRESS,
     BMS_BLOCK_COUNT,
     BMS_SOH_ADDRESS,
     DEFAULT_UNIT_ID,
+    EMS_FALLBACK_MODE_ADDRESS,
+    EMS_MODE_A_ADDRESS,
+    EXPORT_LIMIT_ENABLE_A_ADDRESS,
+    EXPORT_LIMIT_ENABLE_B_ADDRESS,
+    FAST_CHARGE_ENABLE_ADDRESS,
     INVERTER_POWER_ADDRESS,
     LOAD_BLOCK_ADDRESS,
     LOAD_BLOCK_COUNT,
@@ -43,7 +50,9 @@ from custom_components.goodwe_eha.const import (
     PV_POWER_ADDRESS,
     RATED_POWER_ADDRESS,
     SLOW_SCAN_INTERVAL,
+    TOU_MASTER_SWITCH_ADDRESS,
     WORK_MODE_ADDRESS,
+    WORK_MODE_SETTING_ADDRESS,
 )
 from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
@@ -107,6 +116,16 @@ EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, BMS_BLOCK_ADDRESS, BMS_BLOCK_COUNT),  # 37004 x5
     (DEFAULT_UNIT_ID, 37076, 1),  # rated capacity raw
     (DEFAULT_UNIT_ID, 37080, 2),  # BMS power raw
+    # Ticket #5 config/status batches (read-only; exact addresses only).
+    (DEFAULT_UNIT_ID, EMS_MODE_A_ADDRESS, 3),  # 42000 EMS mode A + setpoint A
+    (DEFAULT_UNIT_ID, EXPORT_LIMIT_ENABLE_A_ADDRESS, 3),  # 42003 enable + limit A
+    (DEFAULT_UNIT_ID, WORK_MODE_SETTING_ADDRESS, 1),  # 47000 work-mode setting
+    (DEFAULT_UNIT_ID, EMS_FALLBACK_MODE_ADDRESS, 1),  # 47505 EMS fallback mode
+    (DEFAULT_UNIT_ID, EXPORT_LIMIT_ENABLE_B_ADDRESS, 4),  # 47509..47512 export/EMS B
+    (DEFAULT_UNIT_ID, FAST_CHARGE_ENABLE_ADDRESS, 2),  # 47545 enable + stop SOC
+    (DEFAULT_UNIT_ID, TOU_MASTER_SWITCH_ADDRESS, 1),  # 47612 TOU master switch
+    (DEFAULT_UNIT_ID, BATTERY_CAPACITY_CONFIG_ADDRESS, 1),  # 45350 raw-only
+    (DEFAULT_UNIT_ID, BATTERY_MIN_SOC_CONFIG_ADDRESS, 1),  # 45356 min SOC
 ]
 
 # Plausible non-zero overrides for R-phase current/power (no morning observation).

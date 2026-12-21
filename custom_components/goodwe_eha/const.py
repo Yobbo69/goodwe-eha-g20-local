@@ -181,6 +181,146 @@ BMS_RATED_CAPACITY_ADDRESS = 37076  # RAW-ONLY U16 (observed 942)
 # decode is unconfirmed and ships raw.
 BMS_POWER_ADDRESS = 37080  # RAW-ONLY, 2 regs (observed 0xFFFF, 0xF996)
 
+# --- Slow-tier config/status registers (ticket #5, added 2026-12-21) ------
+# Read-only config/status sensors from the confirmed EMS map. Types/units
+# per the official GoodWe "Modbus Protocol Hybrid" EMS map (V1.2 PDF;
+# community transcriptions: voltrus.id/registers/goodwe/hybrid-inverter-ems
+# V1.1.1, CC BY 4.0; mbmap.nobrega.me hybrid-ems rev 4 — tested on
+# identical GW9.999K-EHA-G20 firmware). Values field-observed 2026-12-21
+# (vault Appendix A.2/A.4; seeds in tests/fake_slave.py). v1 ships NO
+# writable entity — read-back status only (control levers are phase 2,
+# out of scope). TOU time-group registers (47547+) are NOT exposed as
+# entities: their semantics are per-installation and the app-reflection
+# lag makes them unreliable read-back; the 47612 master switch is the
+# one TOU register exposed here.
+
+EMS_MODE_A_ADDRESS = 42000  # U16 enum EMS_MODES (observed 1 = Auto/self-use)
+EMS_POWER_SET_A_ADDRESS = 42001  # U32 W, 2 regs (observed 0)
+EXPORT_LIMIT_ENABLE_A_ADDRESS = 42003  # U16 enum ENABLED_DISABLED (observed 1)
+EXPORT_LIMIT_A_ADDRESS = 42004  # S32 W, 2 regs (observed 6000)
+WORK_MODE_SETTING_ADDRESS = 47000  # U16 enum WORK_MODE_SETTINGS (observed 0)
+EMS_FALLBACK_MODE_ADDRESS = 47505  # U16 enum EMS_FALLBACK_MODES (observed 10)
+EXPORT_LIMIT_ENABLE_B_ADDRESS = 47509  # U16 enum ENABLED_DISABLED (observed 1)
+EXPORT_LIMIT_B_ADDRESS = 47510  # S16 W, 1 reg (observed 6000)
+EMS_MODE_B_ADDRESS = 47511  # U16 enum EMS_MODES (observed 1)
+EMS_POWER_SET_B_ADDRESS = 47512  # U16 W (observed 0)
+FAST_CHARGE_ENABLE_ADDRESS = 47545  # U16 enum ENABLED_DISABLED (observed 0)
+FAST_CHARGE_STOP_SOC_ADDRESS = 47546  # U16 % (observed 100)
+TOU_MASTER_SWITCH_ADDRESS = 47612  # U16 enum ON_OFF (observed 1 = On)
+# RAW-ONLY: official map says U16 "Ah" (range 25..2000, flash-saved);
+# observed 942 — the same value as 37076, which drifted 942 -> 9420
+# between morning and evening, and "Ah" is absurd for a ~9 kWh pack
+# (~365 kWh at the implied 387 V). Suspect mislabel, scale unresolved
+# (GLOSSARY raw-only rule; vault evening correction).
+BATTERY_CAPACITY_CONFIG_ADDRESS = 45350  # RAW-ONLY U16 (observed 942)
+BATTERY_MIN_SOC_CONFIG_ADDRESS = 45356  # U16 % (observed 5)
+
+# EMS power-mode enum (42000/47511) — mbmap rev 4 full table; the
+# voltrus.id V1.1.1 transcription agrees on the codes it lists (0x0001
+# self-use, 0x0002 charge from PV, 0x0003 discharge, 0x0004 import,
+# 0x0005 export, 0x0008 battery standby, 0x000B charge to set power,
+# 0x000C discharge to set power, 0x00FF stopped).
+EMS_MODES = {
+    0x0001: "Auto (self-use)",
+    0x0002: "Charge-PV",
+    0x0003: "Discharge+PV",
+    0x0004: "Import-AC",
+    0x0005: "Export-AC",
+    0x0006: "Conserve",
+    0x0007: "Off-grid",
+    0x0008: "Battery standby",
+    0x0009: "Buy power",
+    0x000A: "Sell power",
+    0x000B: "Charge-BAT",
+    0x000C: "Discharge-BAT",
+    0x00FF: "Stopped",
+}
+
+# Simple switch enums: 42003/47509/47545 enable flags, 47612 TOU master.
+ENABLED_DISABLED = {0: "Disabled", 1: "Enabled"}
+ON_OFF = {0: "Off", 1: "On"}
+
+# EMS fallback mode (47505): behaviour when no EMS instruction arrives
+# within 30 s. voltrus.id V1.1.1 and mbmap rev 4 agree.
+EMS_FALLBACK_MODES = {2: "Shut down", 3: "Self-use", 10: "Keep last mode"}
+
+# Work-mode SETTING (47000) — distinct from the work-mode STATUS
+# (35187, WORK_MODES above). mbmap rev 4 + marcelblijleven/goodwe
+# library enum; observed 0 with TOU slots running under General.
+WORK_MODE_SETTINGS = {
+    0: "General (self-use)",
+    1: "Off-grid",
+    2: "Backup",
+    3: "Eco",
+    4: "Peak shaving",
+    5: "Self-use",
+}
+
+# --- Undocumented diagnostic regions (ticket #5) --------------------------
+# The 2026-12-21 blind scan (~7,300 single-register FC03 probes) answered
+# in two regions absent from every official map: 48901-49014 (93 of 114
+# addresses answered) and 60001-60255 (255 of 255). A 9-snapshot
+# multi-sample capture (50 s apart) showed ~35 of the region addresses
+# MOVE between samples — the only live-behaving registers in either
+# region (likely SEMS-internal telemetry); everything else held static
+# (fixed config/constants or 0x0000/0xFFFF fill).
+#
+# Exposed subset: exactly those 35 moving addresses, read as contiguous
+# exact-address runs (no block walks, ADR-0002) on an isolated diagnostic
+# coordinator with its own failure budget, so firmware drift in
+# unverified regions can never blank core telemetry or SOC. The other
+# ~330 region addresses are deliberately NOT exposed: static during the
+# capture, so polling them adds nothing. See docs/registers.md.
+DIAGNOSTIC_REGION_48K = (48901, 49014)
+DIAGNOSTIC_REGION_60K = (60001, 60255)
+
+# (base_address, count) runs covering the 35 observed-moving addresses:
+#   48k: 48920-48925, 48928, 48930, 48933, 48936, 48939-48940, 48943,
+#        48946-48947, 48949, 48979-48983, 48985
+#   60k: 60072-60073, 60080, 60084, 60086, 60088, 60090, 60092, 60095,
+#        60103-60104, 60106, 60190
+# Every address in every run answered the field scan; runs never span an
+# unanswered gap (48961/48965-48978/49003-49008 are excluded).
+DIAGNOSTIC_READ_PLAN: tuple[tuple[int, int], ...] = (
+    (48920, 6),
+    (48928, 1),
+    (48930, 1),
+    (48933, 1),
+    (48936, 1),
+    (48939, 2),
+    (48943, 1),
+    (48946, 2),
+    (48949, 1),
+    (48979, 5),
+    (48985, 1),
+    (60072, 2),
+    (60080, 1),
+    (60084, 1),
+    (60086, 1),
+    (60088, 1),
+    (60090, 1),
+    (60092, 1),
+    (60095, 1),
+    (60103, 2),
+    (60106, 1),
+    (60190, 1),
+)
+
+# Addresses of every diagnostic register, in read-plan order (the sensor
+# platform derives one disabled-by-default diagnostic entity per address).
+DIAGNOSTIC_ADDRESSES: tuple[int, ...] = tuple(
+    base + offset for base, count in DIAGNOSTIC_READ_PLAN for offset in range(count)
+)
+
+# Undocumented-marker note carried by every diagnostic entity's runtime
+# attributes (strings.json disallows entity description keys; the entity
+# name also carries "(undocumented)").
+DIAGNOSTIC_UNDOCUMENTED_NOTE = (
+    "Undocumented: not in any official GoodWe map. Moved during the "
+    "2026-12-21 multi-sample scan (likely SEMS-internal telemetry); "
+    "raw U16 value, scale unknown — do not use in automations."
+)
+
 # Scales
 BATTERY_CURRENT_SCALE = 0.1  # A per raw count (35181)
 VOLTAGE_SCALE = 0.1  # V per raw count (PV/phase/meter voltages)
