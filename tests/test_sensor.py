@@ -6,7 +6,7 @@ tickets #2 and #4): a Battery device with the SOC sensor appears; SOC is
 plain integer percent; after 3 consecutive slow-tier read failures the
 entity goes unavailable (stale value never served as fresh) and recovers
 on a successful read; slow-tier first-refresh failure does not block
-entry setup; CancelledError propagates; unloading shuts both tiers down.
+entry setup; CancelledError propagates; unloading shuts all tiers down.
 """
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ async def test_slow_tier_first_refresh_propagates_cancelled_error(
 
 
 async def test_unload_entry_shuts_down_coordinators_and_closes_client(hass, dongle):
-    """Unloading shuts down BOTH tier coordinators and closes the shared client."""
+    """Unloading shuts down ALL tier coordinators and closes the client."""
     entry = await setup_entry(hass, dongle)
     runtime = entry.runtime_data
     client = runtime.client
@@ -147,6 +147,7 @@ async def test_unload_entry_shuts_down_coordinators_and_closes_client(hass, dong
     assert not hasattr(entry, "runtime_data")
     assert runtime.fast._shutdown_requested is True
     assert runtime.slow._shutdown_requested is True
+    assert runtime.diagnostic._shutdown_requested is True
     assert client.connected is False
 
 

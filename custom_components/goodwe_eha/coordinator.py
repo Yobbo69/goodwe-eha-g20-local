@@ -7,12 +7,17 @@ no block walks, FC04 dead).
 
 Slow tier (~10 s, independently configurable, ``GoodWeSlowCoordinator``):
 state of charge (re-tiered from fast by the ticket #2 amendment — SOC
-moves on the order of percent per minute), inverter work mode, and the
+moves on the order of percent per minute), inverter work mode, the
 ticket #4 telemetry groups (PV strings/MPPT, per-phase, loads, meter
-detail, BMS detail). Note for ticket #5: undocumented diagnostic regions
-(48901–49014, 60001–60255) should be isolated from this tier's failure
-budget (e.g., separate coordinator or per-batch isolation) so firmware
-drift in unverified regions never blanks core telemetry or SOC.
+detail, BMS detail), and the ticket #5 config/status registers.
+
+Diagnostic tier (``GoodWeDiagnosticCoordinator``, ticket #5): the
+undocumented regions 48901–49014 / 60001–60255, exposed as exactly the
+35 addresses that moved during the 2026-12-21 multi-sample capture. It
+is isolated from the slow tier's failure budget (per the ticket #5 note
+below, now implemented) so firmware drift in unverified regions never
+blanks core telemetry or SOC. Same ~10 s cadence as the slow tier; its
+entities are disabled by default.
 
 Fail-safe (per tier): after ``MAX_CONSECUTIVE_FAILURES`` (3) consecutive
 read failures the tier goes unavailable and backs off. Only transport
@@ -57,6 +62,7 @@ from .const import (
     BMS_SOH_ADDRESS,
     DOMAIN,
     CURRENT_SCALE,
+    DIAGNOSTIC_READ_PLAN,
     EMS_FALLBACK_MODE_ADDRESS,
     EMS_FALLBACK_MODES,
     EMS_MODES,
@@ -761,6 +767,55 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         }
 
 
+def diagnostic_data_key(address: int) -> str:
+    """Data key of one undocumented diagnostic register (raw U16).
+
+    Single source of truth for the diagnostic tier and the sensor
+    platform's generated diagnostic descriptions.
+    """
+    return f"diag_{address}"
+
+
+class GoodWeDiagnosticCoordinator(GoodWeTierCoordinator):
+    """Diagnostic tier (ticket #5): undocumented regions, isolated budget.
+
+    Reads exactly the 35 addresses that MOVED during the 2026-12-21
+    9-snapshot capture (48901–49014: 22; 60001–60255: 13) as contiguous
+    exact-address runs — ``DIAGNOSTIC_READ_PLAN`` (ADR-0002: no block
+    walks, FC04 dead). The ~330 static region addresses are deliberately
+    not polled: they held constant across the capture, so polling them
+    adds wire traffic without information.
+
+    Isolation: this tier owns its failure budget, so firmware drift in
+    unverified regions (an EXC2 on one run, a timeout) can never blank
+    the fast/slow tiers or SOC. Cadence: slow-tier interval by default
+    (config registers and diagnostic regions are both the ~10 s class
+    per GLOSSARY). Values decode raw (U16) — the regions are
+    undocumented, so no scale or meaning is guessed.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        client: GoodWeModbusClient,
+        config_entry: ConfigEntry | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Diagnostic tier polls at SLOW_SCAN_INTERVAL unless overridden."""
+        kwargs.setdefault("name", f"{DOMAIN}_diag")
+        kwargs.setdefault("scan_interval", SLOW_SCAN_INTERVAL)
+        super().__init__(hass, client, config_entry=config_entry, **kwargs)
+
+    async def _async_read_tier(self) -> dict[str, Any]:
+        """Read every diagnostic run and expose the raw words."""
+        data: dict[str, Any] = {}
+        for base, count in DIAGNOSTIC_READ_PLAN:
+            registers = await self._client.read_holding_registers(base, count)
+            for offset, value in enumerate(registers):
+                data[diagnostic_data_key(base + offset)] = value
+        return data
+
+
 # Backwards-compatible alias: ticket #1 called the single coordinator
 # "GoodWeEhaCoordinator". SOC now lives on the slow tier.
 GoodWeEhaCoordinator = GoodWeSlowCoordinator
@@ -768,20 +823,24 @@ GoodWeEhaCoordinator = GoodWeSlowCoordinator
 
 @dataclass
 class GoodWeEhaRuntimeData:
-    """What the config entry carries at runtime: one client, two tiers.
+    """What the config entry carries at runtime: one client, three tiers.
 
-    Both tiers share ONE Modbus TCP client (a single connection to the
-    dongle; the client serializes reads with its lock).
+    All tiers share ONE Modbus TCP client (a single connection to the
+    dongle; the client serializes reads with its lock). The diagnostic
+    tier (ticket #5) keeps its own failure budget so undocumented-region
+    drift never blanks core telemetry.
     """
 
     client: GoodWeModbusClient
     fast: GoodWeFastCoordinator
     slow: GoodWeSlowCoordinator
+    diagnostic: GoodWeDiagnosticCoordinator
 
     async def async_shutdown(self) -> None:
-        """Stop both tiers and close the shared transport."""
+        """Stop all tiers and close the shared transport."""
         await self.fast.async_shutdown()
         await self.slow.async_shutdown()
+        await self.diagnostic.async_shutdown()
         await self.client.close()
 
 
