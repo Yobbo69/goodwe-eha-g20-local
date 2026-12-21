@@ -11,14 +11,20 @@ DEFAULT_PORT = 502
 DEFAULT_UNIT_ID = 247
 
 # Polling tiers (design decision 2026-12-21: fast ~2 s, slow ~10 s, tunable
-# independently — ticket #2 amendment).
+# independently via the options flow — ticket #2 amendment).
 FAST_SCAN_INTERVAL = 2
+FAST_SCAN_INTERVAL_MIN = 1
+FAST_SCAN_INTERVAL_MAX = 60
 SLOW_SCAN_INTERVAL = 10
+SLOW_SCAN_INTERVAL_MIN = 5
+SLOW_SCAN_INTERVAL_MAX = 300
 
-# Config keys
+# Config / option keys
 CONF_HOST = "host"
 CONF_PORT = "port"
 CONF_UNIT_ID = "unit_id"
+CONF_FAST_SCAN_INTERVAL = "fast_scan_interval"
+CONF_SLOW_SCAN_INTERVAL = "slow_scan_interval"
 
 # Battery state of charge (tracer bullet, ticket #1): decimal address 37007
 # served via FC03 holding registers as a plain integer percent.
@@ -28,6 +34,8 @@ CONF_UNIT_ID = "unit_id"
 SOC_ADDRESS = 37007
 SOC_MIN_PERCENT = 0
 SOC_MAX_PERCENT = 100
+SOH_MIN_PERCENT = 0
+SOH_MAX_PERCENT = 100
 
 # --- Fast tier (~2 s): second-scale-changing power-flow values -----------
 # All FC03 holding registers at decimal addresses, big-endian word order
