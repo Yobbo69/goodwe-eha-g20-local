@@ -15,12 +15,11 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import CONF_HOST, CONF_PORT, CONF_UNIT_ID, DOMAIN
-from .coordinator import GoodWeEhaCoordinator
+from .coordinator import GoodWeEhaConfigEntry, GoodWeEhaCoordinator
 from .modbus import GoodWeModbusClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,42 +27,37 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[str] = ["sensor"]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) -> bool:
     """Set up GoodWe EHA G20 from a config entry."""
     client = GoodWeModbusClient(
         entry.data[CONF_HOST],
         entry.data[CONF_PORT],
         entry.data[CONF_UNIT_ID],
     )
-    coordinator = GoodWeEhaCoordinator(
-        hass, client, entry.data[CONF_UNIT_ID], config_entry=entry
-    )
+    coordinator = GoodWeEhaCoordinator(hass, client, config_entry=entry)
     entry.runtime_data = coordinator
 
     try:
         # First refresh doubles as the connectivity check; on failure HA
         # retries the entry with backoff (ConfigEntryNotReady).
         await coordinator.async_config_entry_first_refresh()
-    except Exception:
+    except ConfigEntryNotReady as err:
         await coordinator.async_shutdown()
-        entry.runtime_data = None
         raise ConfigEntryNotReady(
-            f"dongle at {entry.data[CONF_HOST]}:{entry.data[CONF_PORT]} did not answer"
-        ) from None
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+        ) from err
+    except BaseException:
+        await coordinator.async_shutdown()
+        raise
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry: stop polling, cancel reconnect, close transport."""
-    unload_ok = True
-    for platform in PLATFORMS:
-        unload_ok &= await hass.config_entries.async_forward_entry_unload(
-            entry, platform
-        )
-    coordinator: GoodWeEhaCoordinator | None = entry.runtime_data
-    if coordinator is not None:
-        await coordinator.async_shutdown()
-        entry.runtime_data = None
+async def async_unload_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) -> bool:
+    """Unload a config entry: stop polling and close transport."""
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        await entry.runtime_data.async_shutdown()
     return unload_ok

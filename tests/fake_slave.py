@@ -50,7 +50,9 @@ class FakeGoodWeSlave:
         host: str = "127.0.0.1",
         port: int = 0,
     ) -> None:
-        self.registers = dict(FIELD_VERIFIED_REGISTERS if registers is None else registers)
+        self.registers = dict(
+            FIELD_VERIFIED_REGISTERS if registers is None else registers
+        )
         self.host = host
         self.port = port
         #: "ok" | "silent" (accept but never answer) | "drop" (close the
@@ -61,7 +63,9 @@ class FakeGoodWeSlave:
         self._connections: set[asyncio.StreamWriter] = set()
 
     async def start(self) -> None:
-        self._server = await asyncio.start_server(self._handle_client, self.host, self.port)
+        self._server = await asyncio.start_server(
+            self._handle_client, self.host, self.port
+        )
         sockname = self._server.sockets[0].getsockname()
         self.host, self.port = sockname[0], sockname[1]
         _LOGGER.debug("fake slave listening on %s:%s", self.host, self.port)
@@ -102,14 +106,22 @@ class FakeGoodWeSlave:
                     if self.mode == "silent":
                         # Never answer; the read simply times out.
                         continue
-                    response = self._fc03_response(address, count)
+                    if self.mode == "short":
+                        # Valid FC03 header with 0 register bytes.
+                        response = bytes([0x03, 0x00])
+                    else:
+                        response = self._fc03_response(address, count)
                 else:
                     response = bytes([func | 0x80, 0x01])  # illegal function
                 transaction_id = header[0:2]
                 # MBAP length field counts unit_id (1) + PDU.
-                adu = transaction_id + b"\x00\x00" + (
-                    (len(response) + 1).to_bytes(2, "big")
-                ) + bytes([unit_id]) + response
+                adu = (
+                    transaction_id
+                    + b"\x00\x00"
+                    + ((len(response) + 1).to_bytes(2, "big"))
+                    + bytes([unit_id])
+                    + response
+                )
                 writer.write(adu)
                 await writer.drain()
         except (ConnectionResetError, asyncio.IncompleteReadError, OSError):
