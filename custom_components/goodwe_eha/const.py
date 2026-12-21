@@ -1,0 +1,20 @@
+"""Constants for the GoodWe EHA G20 local Modbus integration."""
+
+from __future__ import annotations
+
+DOMAIN = "goodwe_eha"
+
+# Connection defaults (verified on-device 2026-12: unit ids 1 and 247 both
+# answer identically; 247 is the GoodWe convention and is pinned as default).
+DEFAULT_HOST = None  # must be configured; dongle should have a DHCP reservation
+DEFAULT_PORT = 502
+DEFAULT_UNIT_ID = 247
+
+# Polling tiers (design decision 2026-12-21: fast ~2 s, slow ~10 s, tunable).
+FAST_SCAN_INTERVAL = 2
+SLOW_SCAN_INTERVAL = 10
+
+# Config keys
+CONF_HOST = "host"
+CONF_PORT = "port"
+CONF_UNIT_ID = "unit_id"
