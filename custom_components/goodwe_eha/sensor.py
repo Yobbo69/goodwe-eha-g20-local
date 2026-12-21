@@ -11,14 +11,13 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import DATA_KEY_SOC, GoodWeEhaCoordinator
+from .coordinator import DATA_KEY_SOC, GoodWeEhaConfigEntry, GoodWeEhaCoordinator
 
 # Battery model per ADR-0002 / field hardware (GoodWe GW9.0-BAT-D-G20).
 BATTERY_MODEL = "GW9.0-BAT-D-G20"
@@ -26,11 +25,12 @@ BATTERY_MODEL = "GW9.0-BAT-D-G20"
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: GoodWeEhaConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the GoodWe EHA sensors from a config entry."""
-    coordinator: GoodWeEhaCoordinator = entry.runtime_data
+    del hass
+    coordinator = entry.runtime_data
     async_add_entities([BatterySocSensor(coordinator, entry)])
 
 
@@ -48,12 +48,14 @@ class BatterySocSensor(CoordinatorEntity[GoodWeEhaCoordinator], SensorEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "battery_soc"
 
-    def __init__(self, coordinator: GoodWeEhaCoordinator, entry: ConfigEntry) -> None:
+    def __init__(
+        self, coordinator: GoodWeEhaCoordinator, entry: GoodWeEhaConfigEntry
+    ) -> None:
         """Bind the sensor to the fast-tier coordinator and its entry."""
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry.entry_id}-battery-soc"
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
+            identifiers={(DOMAIN, f"{entry.entry_id}_battery")},
             name="Battery",
             manufacturer="GoodWe",
             model=BATTERY_MODEL,

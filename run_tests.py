@@ -36,8 +36,8 @@ def _install_posix_stubs() -> None:
                     "LOCK_SH": 1,
                     "LOCK_NB": 4,
                     "LOCK_UN": 8,
-                    "flock": lambda fd, operation: None,
-                    "fcntl": lambda fd, operation, arg: 0,
+                    "flock": lambda *_args: None,
+                    "fcntl": lambda *_args: 0,
                 },
             )
     if "resource" not in sys.modules:
@@ -48,14 +48,19 @@ def _install_posix_stubs() -> None:
                 "resource",
                 {
                     "RLIMIT_NOFILE": 5,
-                    "getrlimit": lambda which: (1024, 1024),
-                    "setrlimit": lambda which, limits: None,
+                    "getrlimit": lambda *_args: (1024, 1024),
+                    "setrlimit": lambda *_args: None,
                 },
             )
 
 
-_install_posix_stubs()
+def main() -> int:
+    """Install POSIX stubs before importing pytest/Home Assistant."""
+    _install_posix_stubs()
+    import pytest
 
-import pytest  # noqa: E402
+    return pytest.main(sys.argv[1:])
 
-raise SystemExit(pytest.main(sys.argv[1:]))
+
+if __name__ == "__main__":
+    raise SystemExit(main())

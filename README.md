@@ -2,7 +2,7 @@
 
 A **local-only** Home Assistant custom integration for the GoodWe GW9.999K-EHA-G20 hybrid inverter and its battery, speaking Modbus TCP directly to the LAN dongle. No cloud, no SEMS API.
 
-> **Status: design phase.** The register map has been verified against the physical device (GoodWe "Third-Party EMS Protocol MODBUS" V1.1.1, decimal addresses, FC03); the code scaffold here is not yet functional. See `docs/adr/` for decisions and `GLOSSARY.md` for language.
+> **Status: tracer bullet (ticket #1).** Live battery SOC over local Modbus TCP (FC03 decimal address `37007`), UI config flow with Modbus connectivity verification, fail-safe unavailable/backoff handling, and fake-slave tests are implemented on branch `integration`. Remaining telemetry registers and HACS release verification are in progress. See `docs/adr/` for decisions and `GLOSSARY.md` for language.
 
 ## Scope
 
