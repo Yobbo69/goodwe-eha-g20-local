@@ -10,7 +10,8 @@ PYTHONPATH= uv run python scripts/validate_packaging.py
 in the PHACC test environment (Python ≥ 3.14 via `uv`;
 `pytest-homeassistant-custom-component` 0.13.375 pins
 `homeassistant==2026.10.4` — the nearest PHACC release to the 2026.12
-target; `pymodbus` 3.16.3; see `requirements_test.txt`).
+target; the test env resolves/installs `pymodbus` 3.16.3 against the
+`>=3.11.2` floor in `requirements_test.txt`).
 
 **Result at ticket-#3 time: 28/28 checks passed** (after the fixes listed
 in §4). The same run also exercises the real Home Assistant loader path, so
@@ -114,7 +115,7 @@ Checked and passing:
 | `documentation` https, not a core-docs URL (hassfest custom rule) | repo URL | pass |
 | `issue_tracker` https URL | repo issues URL | pass |
 | `codeowners` list of `@user` | `["@Yobbo69"]` | pass |
-| `requirements` PEP 508 (parsed with `packaging.requirements.Requirement`) | `pymodbus>=3.16.3`; test-env pymodbus 3.16.3 satisfies | pass |
+| `requirements` PEP 508 (parsed with `packaging.requirements.Requirement`) | `pymodbus>=3.11.2`; HA core 2026.12 pins `pymodbus==3.13.1` (`package_constraints.txt` — satisfies the floor); test-env pymodbus 3.16.3 also satisfies | pass |
 | `config_flow` bool | `true` | pass |
 
 ### 3.1 Real HA load path
@@ -124,17 +125,21 @@ temp config directory containing `custom_components/goodwe_eha/` (the exact
 layout HACS installs): the integration is discovered, the manifest is read,
 and the loader reports `config_flow=True`, `integration_type=device`,
 `iot_class=local_polling`, `version=0.1.0`,
-`requirements=['pymodbus>=3.16.3']`, `overwrites_built_in=False`. Pass.
+`requirements=['pymodbus>=3.11.2']`, `overwrites_built_in=False`. Pass.
+(Re-run after the `be89f86` merge: 28/28 again.)
 
 ## 4. Fixes made by this validation
 
 1. **`hacs.json`: `"homeassistant": "2026.12"` → `"2026.12.0"`** — the
    two-segment form fails HACS's AwesomeVersion gate against a server
    running exactly `2026.12.0` (§2.1). Measured before/after with the real
-   library and the real gate code.
+   library and the real gate code. *Convergence note:* the ticket #1 review
+   fix on `integration` (`be89f86`) made the identical change
+   independently; the merge auto-resolved with no semantic conflict.
 2. **`manifest.json`: removed the `$schema` key** — it pointed at
    `http://json.schemastore.org/home-assistant`, which returns **404**
    (verified 2026-12-21). Dead editor-hint URL; no HACS/HA rule uses it.
+   (`be89f86` kept the key; this removal survived the merge.)
 3. **Added `custom_components/goodwe_eha/brand/icon.png`** — HACS
    integration-repo requirements list brand assets ("you must provide brand
    assets … a `brand` directory … with at least an `icon.png`",
@@ -157,10 +162,11 @@ and the loader reports `config_flow=True`, `integration_type=device`,
     ("Just publishing tags is not enough, you need to publish releases" —
     hacs.xyz/docs/publish/start).
   - With zero releases HACS tracks the default branch — and this repo's
-    default branch is `main`, which currently lags `integration` (2 commits
-    behind at ticket-#3 time). Dev releases make the update path testable
-    without merging to `main` first; HACS downloads the *tag* tree, so tags
-    on `integration` work regardless of the default branch.
+    default branch is `main`, which currently lags `integration` (at
+    ticket-#3 time: `main` = `63d971e`, `integration` = `be89f86`). Dev
+    releases make the update path testable without merging to `main` first;
+    HACS downloads the *tag* tree, so tags on `integration` work regardless
+    of the default branch.
   - The default download version is the latest non-pre-release release tag
     (`version_to_download` → `last_version`); a new release therefore shows
     up as an update automatically. Pre-release-checked releases are hidden
@@ -175,11 +181,12 @@ and the loader reports `config_flow=True`, `integration_type=device`,
 ## 6. Test suite
 
 Unchanged code, metadata-only edits; the ticket-1 harness was re-run in the
-ticket-#3 worktree after the fixes:
+ticket-#3 worktree after the fixes, and again after merging the integration
+tip (`be89f86`, ticket #1 review fixes — the suite grew 16 → 32 tests):
 
 ```bash
 PYTHONPATH= uv run python run_tests.py
-# 16 passed
+# 32 passed (merged tree; 16 passed pre-merge)
 ```
 
 (`PYTHONPATH=` prefix required on this Windows machine — the Hermes venv
