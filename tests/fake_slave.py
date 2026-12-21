@@ -24,10 +24,23 @@ _LOGGER = logging.getLogger(__name__)
 
 # Seed values field-verified on the physical device (2026-12-21,
 # GoodWe "Third-Party EMS Protocol MODBUS" V1.1.1 decimal addresses).
+# Multi-register values are seeded as unsigned 16-bit words, high word
+# first (big-endian word order): e.g. battery power -504 W = 0xFFFF_FFE0
+# -> {35182: 0xFFFF, 35183: 0xFFE0}.
 FIELD_VERIFIED_REGISTERS: dict[int, int] = {
-    37007: 49,  # BMS SOC % — the tracer-bullet target
+    37007: 49,  # BMS SOC % — ticket-#1 tracer bullet, re-tiered slow (ticket #2)
     37008: 100,  # BMS SOH %
+    35181: 0xFFD7,  # battery current -4.1 A (int16 x0.1: raw -41)
+    35182: 0xFFFF,  # battery power -504 W, high word (int32, neg = charge)
+    35183: 0xFE08,  # battery power -504 W, low word (0xFFFFFE08)
     35184: 3,  # battery mode (3 = charging)
+    35187: 1,  # work mode (1 = on-grid)
+    35301: 0x0000,  # PV power 2435 W, high word (uint32)
+    35302: 0x0983,  # PV power 2435 W, low word
+    35137: 0x0000,  # inverter power 1496 W, high word (int32)
+    35138: 0x05D8,  # inverter power 1496 W, low word
+    35139: 0x0000,  # grid exchange +33 W, high word (int32; sign pending)
+    35140: 0x0021,  # grid exchange +33 W, low word
     47612: 1,  # TOU mode enable
 }
 

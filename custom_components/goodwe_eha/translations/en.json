@@ -22,6 +22,34 @@
     "sensor": {
       "battery_soc": {
         "name": "State of Charge"
+      },
+      "battery_power": {
+        "name": "Power",
+        "description": "Battery charge/discharge power. Negative = charging, positive = discharging. Fast tier (~2 s)."
+      },
+      "battery_current": {
+        "name": "Current",
+        "description": "Battery charge/discharge current. Negative = charging, positive = discharging. Fast tier (~2 s)."
+      },
+      "battery_mode": {
+        "name": "Mode",
+        "description": "Battery operating mode: none, standby, discharging or charging. Fast tier (~2 s)."
+      },
+      "inverter_pv_power": {
+        "name": "PV Power",
+        "description": "Total photovoltaic power produced. Fast tier (~2 s)."
+      },
+      "inverter_power": {
+        "name": "Power",
+        "description": "Total inverter active power. Fast tier (~2 s)."
+      },
+      "inverter_work_mode": {
+        "name": "Work Mode",
+        "description": "Inverter work mode: wait, on-grid, off-grid, fault, flash (upgrade) or power-on self-check. Slow tier (~10 s)."
+      },
+      "meter_grid_exchange": {
+        "name": "Grid Exchange",
+        "description": "Total on-grid AC power at the meter. SIGN CONVENTION PENDING CROSS-CHECK against the SEMS app (ticket #2): whether positive means import or export on this installation is not yet field-confirmed. Fast tier (~2 s)."
       }
     }
   },
