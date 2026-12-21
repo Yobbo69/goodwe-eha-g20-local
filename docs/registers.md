@@ -79,7 +79,7 @@ Single-phase installation: phase R carries live readings while S and T stay `0` 
 
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
-| `35169` | 2 | `S32 W` | `sensor.inverter_load_backup_power_raw` | **RAW-ONLY.** Morning probe saw `891` vs ~1.9 kW implied load. Evening TOU discharge probes saw `1239 → 1051 W` matching implied ~1.0 kW house load (`×1 W` promotion candidate awaiting charging-window confirmation). |
+| `35169` | 2 | `S32 W` | `sensor.inverter_load_backup_power` | **PROMOTED 2026-12-22** (`×1 W`): tracks house load across discharge (1239 → 1051 W vs implied ~1.0–1.3 kW) and charge (steady 1024 W) states. Map label "backup load" may be a misnomer — 35171 "total load" never tracked anything. |
 | `35171` | 2 | `S32 W` | `sensor.inverter_load_total_power_raw` | **RAW-ONLY.** Morning probe saw `137`; evening discharge probes saw `-45 → -65 W`. Does not track total house load; meaning unknown. |
 
 ### Meter — Energy Totals & Powers (`36015..36026`)
@@ -116,7 +116,7 @@ Decoded with `uint16_scaled`.
 | `37007` | 1 | `U16 %` | `sensor.battery_state_of_charge` | Validated `0..100 %`; out-of-range (e.g. `0xFFFF`) raises `GoodWeProtocolError`. Observed `49 %`, `92 %`, `96 %`. |
 | `37008` | 1 | `U16 %` | `sensor.battery_state_of_health` | Validated `0..100 %`; out-of-range raises `GoodWeProtocolError`. Observed `100 %`. |
 | `37076` | 1 | `U16 ×0.1 kWh` | `sensor.battery_bms_rated_capacity_raw` | **RAW-ONLY.** Likely mislabelled: GW9.0-BAT-D-G20 datasheet is `9.0 kWh` nominal / `8.7 kWh` usable, and reading drifted between morning (`942`) and evening (`9420`). |
-| `37080` | 2 | `U32 W` | `sensor.battery_bms_power_raw` | **RAW-ONLY (shipped unsigned).** Morning saw words `0xFFFF_F996` (`4294965654` unsigned, `-1642` signed — note earlier vault text `-1610` was an arithmetic slip). Evening discharge probes saw `7210 → 7157 W` matching `35182` (`7314/7307 W`), suggesting `U32 W` positive = discharge; awaiting charging-window confirmation. |
+| `37080` | 2 | `S32 W` (map says U32 — label wrong for semantics) | `sensor.battery_bms_power` | **PROMOTED 2026-12-22** (S32 W, negative = charge): discharge +7210 tracked `35182` (+7354) within ~2%; charge −672 tracked −509..−596 (two's complement). The U32 raw passthrough rendered charging as ~4.29 billion — the "huge number" owners saw. |
 
 ### Inverter — Config/Status (ticket #5, read-only)
 

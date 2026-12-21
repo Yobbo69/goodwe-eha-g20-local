@@ -125,12 +125,13 @@ PER_PHASE_BLOCK_ADDRESS = R_PHASE_VOLTAGE_ADDRESS  # 35121
 PER_PHASE_BLOCK_COUNT = (T_PHASE_POWER_ADDRESS + 2) - PER_PHASE_BLOCK_ADDRESS  # 15
 
 # Load powers (RAW-ONLY): official map says S32 W scale 1, but the
-# conventions contradict the observed power balance (implied house
-# load ~1.9 kW vs 35171 "total load" reading 137 W). Raw integers,
-# uncertainty documented in the entity descriptions. One block
-# 35169..35172.
-BACKUP_LOAD_POWER_ADDRESS = 35169  # S32 W raw (observed 891)
-TOTAL_LOAD_POWER_ADDRESS = 35171  # S32 W raw (observed 137)
+# conventions contradicted the observed power balance. 35169 PROMOTED
+# 2026-12-22 (x1 W confirmed: tracks house load across discharge
+# 1239->1051 and charge 1024 states). 35171 stays raw-only (never
+# tracked load in any observed state; community-map label suspect).
+# One block 35169..35172.
+BACKUP_LOAD_POWER_ADDRESS = 35169  # S32 W, x1 CONFIRMED (promoted 2026-12-22)
+TOTAL_LOAD_POWER_ADDRESS = 35171  # S32 W raw-only (observed 137; never tracked load — label suspect)
 LOAD_BLOCK_ADDRESS = BACKUP_LOAD_POWER_ADDRESS  # 35169
 LOAD_BLOCK_COUNT = (TOTAL_LOAD_POWER_ADDRESS + 2) - LOAD_BLOCK_ADDRESS  # 4
 
@@ -177,9 +178,12 @@ BMS_BLOCK_COUNT = BMS_SOH_ADDRESS - BMS_BLOCK_ADDRESS + 1  # 5 (37004..37008)
 BMS_RATED_CAPACITY_ADDRESS = 37076  # RAW-ONLY U16 (observed 942)
 # BMS power (RAW-ONLY): official map says U32 W; observed raw words
 # FFFFF996 are implausible as U32 (4294965654) — the signed reading
-# (-1642 W) is plausible but the official type contradicts it, so the
-# decode is unconfirmed and ships raw.
-BMS_POWER_ADDRESS = 37080  # RAW-ONLY, 2 regs (observed 0xFFFF, 0xF996)
+# (-1642 W) is plausible but the official type contradicts it.
+# PROMOTED 2026-12-22 from raw-only: two-state field evidence confirms
+# S32 W, negative = charge (discharge 2026-12-21: +7210 tracks 35182
+# +7354; charge 2026-12-22: -672 tracks -509..-596 — two's complement).
+# The official map's "U32" label is wrong for semantics.
+BMS_POWER_ADDRESS = 37080  # S32 W, 2 regs (promoted 2026-12-22)
 
 # --- Slow-tier config/status registers (ticket #5, added 2026-12-21) ------
 # Read-only config/status sensors from the confirmed EMS map. Types/units

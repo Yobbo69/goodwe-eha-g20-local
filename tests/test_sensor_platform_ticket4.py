@@ -50,7 +50,7 @@ NEW_ENTITIES: list[tuple[str, str, str]] = [
     ("sensor.inverter_phase_t_frequency", "inverter", "phase_t_frequency"),
     ("sensor.inverter_phase_t_power", "inverter", "phase_t_power"),
     ("sensor.inverter_rated_power_raw", "inverter", "rated_power_raw"),
-    ("sensor.inverter_load_backup_power_raw", "inverter", "load_backup_power_raw"),
+    ("sensor.inverter_load_backup_power", "inverter", "load_backup_power"),
     ("sensor.inverter_load_total_power_raw", "inverter", "load_total_power_raw"),
     ("sensor.meter_energy_sell", "meter", "energy_sell"),
     ("sensor.meter_energy_buy", "meter", "energy_buy"),
@@ -68,17 +68,15 @@ NEW_ENTITIES: list[tuple[str, str, str]] = [
     ("sensor.battery_bms_max_charge_current_raw", "battery", "bms_max_charge_current_raw"),
     ("sensor.battery_bms_max_discharge_current_raw", "battery", "bms_max_discharge_current_raw"),
     ("sensor.battery_bms_rated_capacity_raw", "battery", "bms_rated_capacity_raw"),
-    ("sensor.battery_bms_power_raw", "battery", "bms_power_raw"),
+    ("sensor.battery_bms_power", "battery", "bms_power"),
 ]
 
 RAW_ENTITY_IDS = (
     "sensor.inverter_rated_power_raw",
-    "sensor.inverter_load_backup_power_raw",
     "sensor.inverter_load_total_power_raw",
     "sensor.battery_bms_max_charge_current_raw",
     "sensor.battery_bms_max_discharge_current_raw",
     "sensor.battery_bms_rated_capacity_raw",
-    "sensor.battery_bms_power_raw",
 )
 
 ALL_NEW_ENTITY_IDS = sorted(eid for eid, _role, _key in NEW_ENTITIES)
@@ -165,7 +163,8 @@ class TestNewEntityValues:
         assert hass.states.get("sensor.battery_bms_max_charge_current_raw").state == "471"
         assert hass.states.get("sensor.battery_bms_max_discharge_current_raw").state == "489"
         assert hass.states.get("sensor.battery_bms_rated_capacity_raw").state == "942"
-        assert hass.states.get("sensor.battery_bms_power_raw").state == str(0xFFFF_F996)
+        # Promoted 2026-12-22: 37080 decodes S32 W (fake seed FFFFF996 = -1642)
+        assert hass.states.get("sensor.battery_bms_power").state == "-1642"
 
     async def test_device_classes_and_units(self, hass, dongle):
         await setup_entry(hass, dongle)
@@ -173,6 +172,8 @@ class TestNewEntityValues:
             ("sensor.inverter_pv1_voltage", "voltage", "V"),
             ("sensor.inverter_pv1_current", "current", "A"),
             ("sensor.inverter_mppt1_power", "power", "W"),
+            ("sensor.inverter_load_backup_power", "power", "W"),
+            ("sensor.battery_bms_power", "power", "W"),
             ("sensor.inverter_phase_r_frequency", "frequency", "Hz"),
             ("sensor.meter_power_total", "power", "W"),
             ("sensor.meter_energy_sell", "energy", "kWh"),
@@ -205,8 +206,21 @@ class TestNewEntityValues:
     async def test_raw_values_are_raw_integers(self, hass, dongle):
         await setup_entry(hass, dongle)
         assert hass.states.get("sensor.inverter_rated_power_raw").state == "16384"
-        assert hass.states.get("sensor.inverter_load_backup_power_raw").state == "891"
         assert hass.states.get("sensor.inverter_load_total_power_raw").state == "137"
+
+    async def test_promoted_entities_are_scaled_measurements(self, hass, dongle):
+        """2026-12-22 promotions: backup load + BMS power are scaled W."""
+        await setup_entry(hass, dongle)
+        for entity_id, expected in (
+            ("sensor.inverter_load_backup_power", "891"),
+            ("sensor.battery_bms_power", "-1642"),
+        ):
+            attrs = hass.states.get(entity_id).attributes
+            assert hass.states.get(entity_id).state == expected, entity_id
+            assert attrs["device_class"] == "power", entity_id
+            assert attrs["unit_of_measurement"] == "W", entity_id
+            assert attrs["state_class"] == "measurement", entity_id
+            assert "raw_only" not in attrs, entity_id
 
 
 class TestRawOnlyAndAnomalyAttributes:

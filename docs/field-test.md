@@ -124,13 +124,15 @@ fix visibility first, or use Path B (§8).
 
 Checks (each one is a pass/fail item):
 
-- [ ] **3.1 Defaults pre-filled:** the form shows `port` = **502** and
+- [x] **3.1 Defaults pre-filled:** the form shows `port` = **502** and
       `unit_id` = **247** already filled; `host` is empty and required.
       Bounds are enforced by the form: port 1–65535, unit id 1–247
       (out-of-range input is rejected on the form, not by the dongle).
       The host is stripped/lower-cased for the unique id (one dongle = one
       entry).
-- [ ] **3.2 Unreachable host is rejected with the exact error string:**
+      *(Owner-verified 2026-12-22: issue #1 closure — "All field items for
+      this ticket are now owner-verified: config-flow checks (§3)".)*
+- [x] **3.2 Unreachable host is rejected with the exact error string:**
       enter a bogus host (e.g. `192.0.2.1`), submit. Expect the error
       (`config.error.cannot_connect`):
       *"The dongle did not answer on Modbus TCP. Check the IP, that Modbus
@@ -138,20 +140,30 @@ Checks (each one is a pass/fail item):
       (The flow performs one real FC03 read of the SOC register through the
       same pymodbus path the coordinator uses — a merely-open TCP port is
       not enough.)
-- [ ] **3.3 Valid host is accepted:** enter the dongle's reserved IP,
+      *(Owner-verified 2026-12-22: issue #1 — "Phase 3 (config-flow negative
+      tests) completed — bogus-host rejection … tested on v0.1.0-dev.3".)*
+- [x] **3.3 Valid host is accepted:** enter the dongle's reserved IP,
       submit. Expect the entry to be created, titled
       `GoodWe EHA G20 (<host>)`.
-- [ ] **3.4 Duplicate guard (optional):** start the flow again with the same
+      *(Owner-verified 2026-12-21: issue #1 — "config flow accepted the
+      dongle, Battery device SOC sensor live reading 96%".)*
+- [x] **3.4 Duplicate guard (optional):** start the flow again with the same
       host. Expect the abort message *"This dongle is already configured."*
+      *(Owner-verified 2026-12-22: issue #1 — "duplicate guard, and re-add
+      all tested on v0.1.0-dev.3".)*
 - [ ] **3.5 Reconfigure & Options flow (optional):** open the integration's
       **Reconfigure** dialog and verify host/port/unit id pre-fill and keep
       the same entry/entity history on save; open **Configure** (options
       flow) and verify `fast_scan_interval` (default `2`) and
       `slow_scan_interval` (default `10`) are editable independently.
+      *(NOT field-verified: the owner never reported the reconfigure/options
+      dialogs in issues #1/#2/#4/#5. Optional nicety, non-decode — left
+      unticked deliberately; the options-flow intervals ARE covered by the
+      simulated suite (test_config_flow.py).)*
 
 ## 4. Runtime checks
 
-- [ ] **4.1 Entity shape (ticket #2 amended + ticket #4 telemetry):** the entry carries **three
+- [x] **4.1 Entity shape (ticket #2 amended + ticket #4 telemetry):** the entry carries **three
       devices** — **Inverter** (manufacturer GoodWe, model
       **GW9.999K-EHA-G20**), **Battery** (model **GW9.0-BAT-D-G20**,
       `via_device` Inverter) and **Meter** (manufacturer GoodWe,
@@ -170,7 +182,11 @@ Checks (each one is a pass/fail item):
       powers, per-phase V/I/freq/power, rated power + load powers (raw),
       meter energy/power/V/I, BMS SOH + raw detail — on the same three
       devices.
-- [ ] **4.2 Cadence (two tiers):** the fast tier polls every 2 s
+      *(Owner-verified 2026-12-22: issues #2/#4/#5 closure comments —
+      entities populated across all three devices, dashboard
+      "pretty much reflecting the app"; #5 adds the 15 config/status +
+      35 diagnostic entities verified populated / disabled-by-default.)*
+- [x] **4.2 Cadence (two tiers):** the fast tier polls every 2 s
       (`FAST_SCAN_INTERVAL = 2`, logger name `goodwe_eha_fast`), the slow
       tier every 10 s (`SLOW_SCAN_INTERVAL = 10`, logger name
       `goodwe_eha_slow`, configurable in the options flow). Observe:
@@ -186,6 +202,9 @@ Checks (each one is a pass/fail item):
         appear once per tier poll cycle — ~2 s apart for the fast tier,
         ~10 s apart for the slow tier (N = 1, 2, 3 per tier) before the
         backoff schedule takes over.
+      *(Owner-verified 2026-12-22: issue #1 closure — "cadence (§4.2)"
+      owner-verified; issue #2 closure — "two-tier cadence observed
+      (Phase 2)", power ~2 s vs SOC/work mode ~10 s.)*
 - [ ] **4.3 pymodbus version on the server:** the manifest requires
       `pymodbus>=3.11.2`; HA core 2026.12 pins `pymodbus==3.13.1`
       (`package_constraints.txt`), so **expect 3.13.1** on the server.
@@ -203,7 +222,12 @@ Checks (each one is a pass/fail item):
       checks 3.x and the soak double as its compatibility proof. (Behavioral
       floor: if the requirement could not be satisfied, the config flow in
       §3 would have failed to set up.)
-- [ ] **4.4 Fail-safe (never stale-as-fresh, per tier):** with the
+      *(NOT ticked: the owner never reported the version-display check in
+      issues #1/#2/#4/#5 — non-decode nicety. The behavioral floor IS
+      evidenced: the integration set up and polled fine on the server
+      2026-12-21/22, which is only possible if the requirement was
+      satisfied.)*
+- [x] **4.4 Fail-safe (never stale-as-fresh, per tier):** with the
       integration running, unplug the dongle's LAN cable. Expect:
       - a `goodwe_eha_<tier>: dongle read failed (N consecutive): …`
         warning per tier per cycle (each tier counts its own failures
@@ -223,7 +247,12 @@ Checks (each one is a pass/fail item):
       and the entities to return to available with fresh values within
       one backoff window (≤60 s); the last *stale* value is never served
       as fresh while unavailable (`serveable_data` is None per tier).
-- [ ] **4.5 Ticket #4 telemetry (44 new entities, all slow tier ~10 s):**
+      *(Owner-verified 2026-12-22: issue #1 — "Phase 6 (unplug/fail-safe)
+      completed — worked as expected (tiers log per-cycle warnings,
+      entities unavailable never stale-as-fresh, backoff + recovery within
+      window)"; issue #4 closure — fail-safe coverage of the 44 telemetry
+      entities ✓.)*
+- [x] **4.5 Ticket #4 telemetry (44 new entities, all slow tier ~10 s):**
       - *PV strings:* `sensor.inverter_pv1_voltage`/`_pv1_current` …
         `pv4`. Reference observation (2026-12-21): string 1 ≈ **89.6 V /
         4.3 A**, string 2 ≈ **343.8 V / 4.7 A**, strings 3/4 unused (0).
@@ -248,17 +277,30 @@ Checks (each one is a pass/fail item):
         decode bug (the decode follows the official float32 type).
         Record the outcome; do not "fix" the decode.
       - *Raw-only entities (no unit, no device class — plain integers):*
+        *(2026-12-22 update: `load_backup_power` (35169, ×1 W) and `bms_power`
+        (37080, S32 W negative = charge) PROMOTED to scaled W entities after
+        two-state field evidence — see `docs/registers.md`. Remaining raw set:
+        35001, 35171, 37004/37005, 37076, 45350.)*
         `sensor.inverter_rated_power_raw` (observed **16384**),
-        `sensor.inverter_load_backup_power_raw` (**891**),
-        `sensor.inverter_load_total_power_raw` (**137**),
+        `sensor.inverter_load_total_power_raw` (**137**; never tracked load
+        in any observed state — #4 closure: stays raw/do-not-use),
         `sensor.battery_bms_max_charge_current_raw` (**471**),
-        `sensor.battery_bms_max_discharge_current_raw` (**489**),
-        `sensor.battery_bms_rated_capacity_raw` (**942**),
-        `sensor.battery_bms_power_raw` (**4294965654** = words
-        FFFFF996 as unsigned). Cross-check each against the SEMS app
+        `sensor.battery_bms_max_discharge_current_raw` (**489** → **263**
+        between discharge and charge states — state-dependent, stays raw),
+        `sensor.battery_bms_rated_capacity_raw` (**942** morning / **9420**
+        evening — suspect mislabel, stays raw),
+        (promoted 2026-12-22, no longer raw: `sensor.inverter_load_backup_power`
+        35169 ×1 W — 891/1239/1051/1024 W evidence; `sensor.battery_bms_power`
+        37080 S32 W — −1642/−672 charge vs +7210 discharge evidence).
+        Cross-check each against the SEMS app
         where a comparable figure exists (battery max current, capacity,
         house load); record which plausible scale (if any) matches —
         that is what promotes a raw entity to a scaled one later.
+        *(Owner-verified 2026-12-22: issue #4 closure — S/T phases zero ✓,
+        MPPT sum ✓, raw cross-checks ✓, SOH 100 ✓; energy-totals anomaly
+        CONFIRMED device-side (probe 08:20: literal [0,0] words while real
+        energy flowed) — recorded, decode NOT fixed, state_class stays
+        withheld.)*
       - *BMS SOH:* `sensor.battery_state_of_health` = **100 %**
         (plain integer percent, validated `0..100`).
       - *Fail-safe coverage:* the §4.4 unplug test now also makes all 44
@@ -267,7 +309,7 @@ Checks (each one is a pass/fail item):
 
 ## 5. Plausibility ranges
 
-- [ ] **SOC:** `sensor.battery_state_of_charge` stays within **0–100 %** at
+- [x] **SOC:** `sensor.battery_state_of_charge` stays within **0–100 %** at
       all times; no `NaN`/`unknown` flicker during normal operation. The
       coordinator itself validates the decoded value against 0–100 and
       treats an out-of-range reading as a read failure (→ unavailable after
@@ -275,7 +317,10 @@ Checks (each one is a pass/fail item):
       `SOC @37007 out of range` warning in the logs is a hard stop, not a
       blip. Reference observation: the last live probe read **92 %** on
       **2026-12-21** (decimal address 37007, FC03, plain integer percent).
-- [ ] **Powers within nameplate limits (ticket #2 entities now live):**
+      *(Owner-verified 2026-12-21/22: issue #1 — SOC live at 96 %; issue #4
+      — probes read 9 % / 63 % across charge/discharge states; no
+      out-of-range warnings or flicker reported in any closure comment.)*
+- [x] **Powers within nameplate limits (ticket #2 entities now live):**
       `sensor.battery_power`, `sensor.battery_current`,
       `sensor.inverter_pv_power`, `sensor.inverter_power` and
       `sensor.meter_grid_exchange` stay within nameplate limits. Reference
@@ -285,6 +330,9 @@ Checks (each one is a pass/fail item):
       −4.1 A, PV power 2435–2446 W, inverter power 1496–1719 W, grid
       exchange −128…+33 W. Any power value outside the nameplate is a
       decode bug, not a rounding artifact.
+      *(Owner-verified 2026-12-21/22: issue #2 closure — all field items
+      verified; issue #4 probes — discharge 7.35 kW / charge −509/−596 W,
+      all within nameplate; no decode-bug report.)*
 - [x] **Grid-exchange sign cross-check (ticket #2 pending item):**
       RESOLVED 2026-12-21 during an owner-verified ~6 kW export (battery
       discharging): 35139 read +6009 W, meter total 36025 agreed at
@@ -292,22 +340,34 @@ Checks (each one is a pass/fail item):
       PENDING flag cleared in strings.json/translations (commit fa05045).
       Optional residual: observe a negative value during the next charging
       session.
-- [ ] **Dashboard plausibility vs SEMS:** during the demo-dashboard field
+- [x] **Dashboard plausibility vs SEMS:** during the demo-dashboard field
       test, compare the power-flow values against the SEMS app at the
       same moment (PV, battery charge/discharge, grid exchange); they
       should agree within metering tolerance.
-- [ ] **No unavailable storms:** unavailable transitions only coincide with
+      *(Owner-verified 2026-12-22: issue #2 closure — dashboard plausibility
+      vs SEMS app ✓ ("pretty much reflecting the app"); issue #4 — dashboard
+      plausibility ✓, MPPT sum ✓.)*
+- [x] **No unavailable storms:** unavailable transitions only coincide with
       real network/dongle events (§4.4), never spontaneously.
+      *(Owner-verified 2026-12-22: issue #1 — overnight soak on dev.3 with
+      "no unavailable storms, no log spam".)*
 
 ## 6. Multi-hour soak
 
-- [ ] Run **≥ 4 hours (overnight preferred)** with the dongle connected and
+- [x] Run **≥ 4 hours (overnight preferred)** with the dongle connected and
       the integration loaded.
-- [ ] Pass criteria: no unavailable transition without a matching physical
+      *(Owner-verified 2026-12-22: issue #1 — "Soak criterion met — dev.3
+      ran overnight unattended with no issues reported (owner considers
+      Phase 7 complete)".)*
+- [x] Pass criteria: no unavailable transition without a matching physical
       event; no error/warning spam in `custom_components.goodwe_eha` logs;
       SOC stays in 0–100 and tracks real charge/discharge; the ~2 s cadence
       is still observable after the soak; HA memory for the integration does
       not grow unbounded (optional: Settings → System → Info).
+      *(Owner-verified 2026-12-22: issue #1 — same comment: no unavailable
+      storms, no log spam; SOC tracking confirmed by the #4 probe series
+      (96 % → 92 % → 63 % → 9 % across the soak window). Memory-growth
+      check was optional and not separately reported.)*
 
 ## 7. Update-path check (HACS update → new version loads without manual copying)
 
@@ -389,16 +449,29 @@ into `/config/custom_components/`, restart HA):
 
 ## Sign-off
 
+**Results 2026-12-21/22:** the owner ran the field test against the real
+dongle over 2026-12-21/22 on `v0.1.0-dev.1` → `dev.3` via the HACS custom-
+repository path. Evidence lives in the closure comments of issues
+[#1](https://github.com/Yobbo69/goodwe-eha-g20-local/issues/1),
+[#2](https://github.com/Yobbo69/goodwe-eha-g20-local/issues/2),
+[#4](https://github.com/Yobbo69/goodwe-eha-g20-local/issues/4) and
+[#5](https://github.com/Yobbo69/goodwe-eha-g20-local/issues/5) — each ticked
+item above cites its source inline. Items with no owner-reported evidence
+(§3.5 reconfigure/options dialogs, §4.3 pymodbus version display) are
+deliberately left unticked with a note. The §4.5 energy-totals anomaly
+(36015/36017) was confirmed **device-side** by the owner's 2026-12-22 08:20
+probe — recorded, decode intentionally not "fixed".
+
 | Section | Check | Result (pass/fail + date) |
 |---|---|---|
-| 1 | Custom repository added | |
-| 2 | Files installed | |
-| 3.1–3.4 | Config-flow checks | |
-| 4.1–4.5 | Runtime checks | |
-| 5 | Plausibility ranges | |
-| 6 | Multi-hour soak | |
-| 7 | Update path (HACS) | |
-| 8 | Manual-copy fallback (if used) | |
+| 1 | Custom repository added | Pass 2026-12-21 — issue #1: installed via HACS custom repository (repo made public, release v0.1.0-dev.1) |
+| 2 | Files installed | Pass 2026-12-21 — issue #1: integration set up from the HACS install; config flow accepted the dongle, SOC sensor live (96 %) |
+| 3.1–3.4 | Config-flow checks | Pass 2026-12-22 — issue #1: Phase 3 negative tests (bogus host, duplicate guard, re-add) on dev.3 + closure comment. §3.5 (optional) NOT field-verified |
+| 4.1–4.5 | Runtime checks | Pass 2026-12-21/22 — issues #1/#2/#4/#5: entity shape, cadence (Phase 2), fail-safe (Phase 6 unplug test), 44 telemetry entities + anomaly watch. §4.3 (pymodbus version display) NOT field-verified |
+| 5 | Plausibility ranges | Pass 2026-12-22 — issue #2 closure: dashboard plausibility vs SEMS ✓, grid-exchange sign resolved 2026-12-21 (+6009 W export) with zero-crossing re-observed 2026-12-22; SOC/powers within range across the #4 probe series |
+| 6 | Multi-hour soak | Pass 2026-12-22 — issue #1: dev.3 ran overnight unattended, no unavailable storms, no log spam |
+| 7 | Update path (HACS) | Pass 2026-12-22 — issue #5: "dev.3 update via HACS ✓"; issue #1: dev.1 → dev.3 updates with no manual copying |
+| 8 | Manual-copy fallback (if used) | N/A — HACS path used throughout; §8 never exercised |
 
 ---
 

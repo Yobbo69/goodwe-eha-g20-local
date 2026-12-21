@@ -133,13 +133,16 @@ class TestInt32Scaled:
 class TestRawValue:
     """RAW-ONLY passthrough: no scaling, no guessed meaning (GLOSSARY).
 
-    Used for the ticket's raw-only registers: rated power 35001
-    (uint16, observed 16384 — implausible as W), load powers 35169/
-    35171 (int32, conventions contradict the power balance), BMS max
-    currents 37004/37005 (uint16, observed 471/489), BMS rated
-    capacity 37076 (uint16, observed 942), BMS power 37080 (observed
-    FFFFF996). The helper applies ONLY the confirmed protocol facts
-    (register count, word order, official signedness) — never a scale.
+    Used for the raw-only registers: rated power 35001 (uint16,
+    observed 16384 — implausible as W), load total 35171 (int32, never
+    tracked load), BMS max currents 37004/37005 (uint16, observed
+    471/489, state-dependent limits), BMS rated capacity 37076
+    (uint16, observed 942/9420, suspect-mislabelled), and 45350
+    capacity config. (35169 and 37080 were promoted to scaled entities
+    2026-12-22 — two-state field evidence; the helper stays covered by
+    the remaining raw set.) The helper applies ONLY the confirmed
+    protocol facts (register count, word order, official signedness) —
+    never a scale.
     """
 
     def test_single_word_passthrough(self):
