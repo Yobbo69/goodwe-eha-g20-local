@@ -1,109 +1,82 @@
 # GoodWe EHA G20 — Local Modbus Integration for Home Assistant
 
-A **local-only** Home Assistant custom integration for the GoodWe GW9.999K-EHA-G20 hybrid inverter and its battery, speaking Modbus TCP directly to the LAN dongle. No cloud, no SEMS API.
+[![CI](https://github.com/Yobbo69/goodwe-eha-g20-local/actions/workflows/ci.yml/badge.svg)](https://github.com/Yobbo69/goodwe-eha-g20-local/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/Yobbo69/goodwe-eha-g20-local)](https://github.com/Yobbo69/goodwe-eha-g20-local/releases)
+[![Home Assistant 2026.12+](https://img.shields.io/badge/home%20assistant-2026.12%2B-blue)](https://www.home-assistant.io/)
+[![Local only — Modbus TCP](https://img.shields.io/badge/local%20only-Modbus%20TCP-green)](#)
 
-> **Status: field-test phase (tickets #1–#4 implemented).** Two-tier local Modbus TCP telemetry with **52 read-only sensors** across **Inverter** (30), **Battery** (9) and **Meter** (13) devices — fast tier (`goodwe_eha_fast`, default `2 s`) for live power flow, slow tier (`goodwe_eha_slow`, default `10 s`) for SOC, work mode, PV strings/MPPT powers, per-phase inverter values, load powers (raw-only), meter energy/power/V/I, and BMS detail. Both poll intervals are configurable via the UI options flow, and host/port/unit id can be updated via reconfigure without losing entity history. Grid-exchange sign (`+ = export`, `− = import`) was field-confirmed on 2026-12-21. See [`docs/registers.md`](docs/registers.md) for the full register map, `docs/packaging-validation.md` for packaging/translation checks, `docs/field-test.md` for live verification, `docs/adr/` for decisions, and `GLOSSARY.md` for domain language.
+**Watch your solar and battery in real time — straight from the inverter, over your own LAN.**
 
-## Scope
+This integration talks Modbus TCP directly to the GoodWe LAN dongle, so every value comes from the hardware itself: live power flow updates every couple of seconds, and nothing ever leaves your network. No cloud account, no third-party API, no five-minute polling cycle.
 
-- **v1 (read-only):** full telemetry capture across Inverter, Battery (BMS), and Grid Meter devices, with tiered polling (fast tier ~2 s default for live power values and battery mode, slow tier ~10 s default for SOC, work mode and the rest).
-- **Phase 2 (control):** TOU time-group toggles, fast charge, EMS mode, and power-limit entities over the proven FC16 write levers.
-- Ambiguous-scale registers ship **raw values only** until scales are cross-checked.
-- Meter energy totals (`36015`/`36017`) withhold `state_class` until their not-accumulating anomaly and unit are confirmed.
+## Why local?
 
-## Hardware
+- **Speed.** The SEMS cloud refreshes roughly every five minutes. The fast tier here reads live power values every **2 seconds** (configurable) — charge/discharge swings, export spikes and PV changes are visible as they happen.
+- **Privacy.** No account, no cloud round-trip. Telemetry never leaves your LAN.
+- **Depth.** Per-PV-string voltage/current, per-MPPT power, per-phase values, BMS state of health and limits — the granularity that monitoring apps rarely expose.
+- **Honesty engineering.** Any register whose scale or meaning cannot be field-verified ships as a **raw value** with the uncertainty documented — never a guessed number, never a silently wrong one. Unknown enum codes stay visible as `unknown (N)` instead of being mapped to a plausible label.
 
-| Piece | Detail |
+## Supported hardware
+
+| Piece | Verified on |
 |---|---|
-| Inverter | GoodWe GW9.999K-EHA-G20 (hybrid, 745 platform) |
-| Battery | GoodWe GW9.0-BAT-D-G20 (BMS over inverter Modbus; parent `via_device`: Inverter) |
-| Dongle | GoodWe WiFi/LAN Kit — Modbus TCP endpoint, port 502 |
+| Inverter | GoodWe **GW9.999K-EHA-G20** hybrid (firmware DSP 04082-07-S08 / ARM 02169-06-S01) |
+| Battery | GoodWe **GW9.0-BAT-D-G20** (BMS via the inverter's Modbus) |
+| Dongle | GoodWe WiFi/LAN kit with Modbus TCP enabled (SolarGo setting), port 502 |
+
+Other G20-class firmware may work — the register map follows GoodWe's official *Third-Party EMS Protocol MODBUS* documentation — but only the hardware above has been field-verified. If you try it on a different model, issues with your firmware revision are welcome.
+
+## Features
+
+- **102 read-only entities** across three devices — Inverter, Battery and Meter — grouped the way you think about them
+- **Two-tier polling:** a fast tier (default 2 s) for live power flow, a slow tier (default 10 s) for SOC, work mode, PV strings, per-phase values, meter detail and BMS data — both intervals adjustable in the UI
+- **Options & reconfigure flows:** tune polling or point the integration at a new dongle IP without losing entity history
+- **Diagnostic entities** for the inverter's undocumented internal telemetry regions — diagnostic-category, disabled by default, so raw device noise never clutters your dashboards unless you deliberately enable it
+- **Fail-safe by design:** after consecutive read failures the affected tier goes unavailable with backoff reconnection — stale values are never served as fresh
+- **v1 is read-only by design.** Control (TOU toggles, charge limits, EMS modes) is a planned phase 2 over write levers that have already been proven on this hardware
 
 ## Install
 
-Two paths — follow either one **literally**. The full field-test checklist
-(cadence, soak, plausibility ranges, update-path test) lives in
-[`docs/field-test.md`](docs/field-test.md).
+### HACS (recommended)
 
-> **Repo visibility prerequisite (verified):** HACS and the built-in
-> Marketplace (HA 2026.11+) only read **public** GitHub repositories —
-> [HACS FAQ](https://www.hacs.xyz/docs/faq/private_repositories/):
-> "Private GitHub repositories can not be used with HACS at all." The
-> repository was made public for Path A field testing; if you keep a fork
-> private, use Path B.
->
-> **Token rule:** if you need a GitHub personal access token (PAT) for your
-> own workflow (e.g. git access to a private fork on the server), type it
-> only into the server's credential prompt — below it appears as the
-> placeholder `<YOUR_GITHUB_PAT>`. Never paste a token into chat, issues, or
-> any file in this repository. If one is ever exposed, revoke it immediately
-> (GitHub → Settings → Developer settings → Personal access tokens).
+1. HACS → **⋮** → **Custom repositories**
+2. Add `https://github.com/Yobbo69/goodwe-eha-g20-local` with category **Integration**
+3. Download **GoodWe EHA G20 Local**, then restart Home Assistant when prompted
+4. **Settings → Devices & services → Add Integration → "GoodWe EHA G20 (Local Modbus)"**
+5. Enter the dongle's IP (port `502` and unit id `247` are the defaults). The setup flow verifies the dongle actually answers Modbus with an in-range SOC reading before it accepts — a wrong IP fails with a clear error, not a silent hang.
 
-### Path A — HACS / Marketplace custom repository
+You'll get three devices — **Inverter**, **Battery** and **Meter** — with 67 enabled entities plus 35 opt-in diagnostic ones.
 
-1. In Home Assistant, open **Marketplace** in the sidebar (HA 2026.11+;
-   **HACS** on older versions) and complete the GitHub connection if asked.
-2. Click the **⋮** (three dots, top-right) → **Custom repositories**.
-3. Paste the repository URL:
-   `https://github.com/Yobbo69/goodwe-eha-g20-local`
-4. Category: **Integration** → **Add**.
-5. On the repository page, click **Download**. The first install needs no HA
-   restart (the custom-component cache is reloaded automatically); updates
-   raise a restart-required prompt — restart HA when it appears.
-6. Go to **Settings → Devices & services → Add Integration**, search for
-   **GoodWe EHA G20**, and pick **"GoodWe EHA G20 (Local Modbus)"**.
-7. Enter the dongle's IP (port defaults to **502**, unit id to **247**) and
-   submit. The flow verifies the dongle answers Modbus TCP with an in-range
-   SOC reading (`0..100`) before accepting; a wrong IP or non-GoodWe
-   endpoint fails with an explicit error instead of a silent hang.
-8. You get three devices — **Inverter** (`GW9.999K-EHA-G20`), **Battery**
-   (`GW9.0-BAT-D-G20`, `via_device` Inverter) and **Meter** (`via_device`
-   Inverter) — carrying **52 read-only sensors**:
-   - **Fast tier (`2 s` default):** `sensor.battery_power`,
-     `sensor.battery_current`, `sensor.battery_mode`,
-     `sensor.inverter_pv_power`, `sensor.inverter_power`,
-     `sensor.meter_grid_exchange` (`+ = export`, `− = import`).
-   - **Slow tier (`10 s` default):** `sensor.battery_state_of_charge`,
-     `sensor.inverter_work_mode`, plus the 44 ticket #4 telemetry sensors
-     (PV1–4 V/I and MPPT1–4 power, per-phase R/S/T V/I/freq/power, rated
-     power and load powers raw-only, meter energy/power/V/I, BMS SOH and
-     raw-only detail). See [`docs/registers.md`](docs/registers.md) for the
-     complete table.
-9. Use **Configure** (options flow) to tune fast and slow polling intervals
-   independently, or **Reconfigure** to update the dongle host/port/unit id
-   without losing entity history.
+### Manual
 
-Versions offered by HACS/Marketplace come from **published GitHub
-releases** (a bare tag is not enough —
-[HACS docs](https://www.hacs.xyz/docs/publish/start/)). Dev builds are
-tagged `v0.1.0-dev.N` and published as releases; the stable `v0.1.0` is the
-first release-gated version. See [`docs/field-test.md`](docs/field-test.md)
-§7 for the update-path test.
+```bash
+# into your HA config directory
+cp -r custom_components/goodwe_eha <config>/custom_components/
+# then restart Home Assistant
+```
 
-### Path B — manual copy (works with a private fork)
+The manifest requires `pymodbus>=3.11.2`; Home Assistant installs it automatically on first setup.
 
-1. Get the code onto the HA server. If using a private fork, git will prompt
-   for credentials — username `Yobbo69`, password `<YOUR_GITHUB_PAT>` (typed
-   only into the prompt):
-   ```bash
-   git clone --depth 1 https://github.com/Yobbo69/goodwe-eha-g20-local.git /tmp/goodwe-src
-   ```
-   (Or: GitHub → **Code** → **Download ZIP**.)
-2. Copy the integration folder into your HA config directory (create
-   `custom_components/` if needed):
-   ```bash
-   cp -r /tmp/goodwe-src/custom_components/goodwe_eha <config>/custom_components/
-   ```
-3. **Restart Home Assistant** (custom components are detected at startup).
-4. Add the integration exactly as in Path A steps 6–9.
-5. To update: repeat steps 1–3 with the new tag/commit, then restart.
+## What you get
 
-The manifest requires `pymodbus>=3.11.2`; Home Assistant installs manifest
-requirements into its own environment automatically on first setup. (HA
-2026.12 core pins `pymodbus==3.13.1` in its `package_constraints.txt`,
-which satisfies the floor — a floor above the core pin would fail to
-install.)
+| Device | Highlights |
+|---|---|
+| **Inverter** | PV power + per-string V/I, per-MPPT power, per-phase V/I/frequency/power, total AC power, work mode, EMS/export-limit/fast-charge/TOU status registers |
+| **Battery** | State of charge, charge/discharge power & current, mode, state of health, BMS limits |
+| **Meter** | Grid exchange (**+ = export, − = import**, field-confirmed), per-phase and total power, voltage/current, energy totals |
 
-## Provenance
+The full register-by-register table — addresses, types, scales, verification status — lives in [`docs/registers.md`](docs/registers.md). A ready-made power-flow dashboard is in [`examples/dashboard-power-flow.yaml`](examples/dashboard-power-flow.yaml).
 
-Register addresses and encodings were field-verified on the target device (all 67 documented EMS-protocol addresses answered; TOU time-group layout and write levers live-tested). Official protocol doc: GoodWe "Third-Party EMS Protocol MODBUS" V1.1.1 / "Modbus Protocol Hybrid" V1.2. Community transcriptions: voltrus.id (CC BY 4.0), mbmap.nobrega.me. Full per-register notes live in [`docs/registers.md`](docs/registers.md).
+## Project status
+
+Pre-1.0 and in active field testing on real hardware: the register map was verified against the physical device (all documented EMS-protocol addresses answered; live values cross-checked, including the grid-exchange sign convention against a known export period). The stable `v0.1.0` ships after the field-test checklist in [`docs/field-test.md`](docs/field-test.md) is signed off. Development builds are published as `v0.1.0-dev.N` releases.
+
+Design decisions are recorded in [`docs/adr/`](docs/adr/), domain language in [`GLOSSARY.md`](GLOSSARY.md), and packaging/translation checks in [`docs/packaging-validation.md`](docs/packaging-validation.md).
+
+## Provenance & credits
+
+Register addresses and encodings were field-verified on the target device against GoodWe's official *Third-Party EMS Protocol MODBUS* V1.1.1 and *Modbus Protocol Hybrid* V1.2 documents. Community transcriptions consulted: [voltrus.id](https://voltrus.id/registers/goodwe/hybrid-inverter-ems) (CC BY 4.0) and mbmap.nobrega.me.
+
+## Contributing
+
+Bug reports, firmware-revision data points and scale cross-checks are all welcome as [issues](https://github.com/Yobbo69/goodwe-eha-g20-local/issues). Tests run on Windows and Linux (207 passing at the time of writing) via `python run_tests.py`; CI gates every push.
