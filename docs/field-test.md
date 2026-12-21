@@ -2,7 +2,9 @@
 
 Target: this repository installed as a **custom repository** on the user's
 Home Assistant **2026.12** server, integration `goodwe_eha` added via the UI,
-and the fast-tier SOC sensor observed live against the physical dongle.
+and the tiered sensors observed live against the physical dongle. Updated
+for ticket #2 (amended 2026-12-21): three devices (Battery/Inverter/Meter),
+fast tier ~2 s power-flow values, slow tier ~10 s SOC + work mode.
 
 Everything below is written to be followed **literally**. Steps marked
 **[USER]** are actions only the user can take (tokens, repo visibility,
@@ -146,19 +148,33 @@ Checks (each one is a pass/fail item):
 
 ## 4. Runtime checks
 
-- [ ] **4.1 Entity shape:** the entry's device is **Battery** (manufacturer
-      GoodWe, model **GW9.0-BAT-D-G20**) with exactly one entity:
-      `sensor.battery_state_of_charge` ("Battery State of Charge", unit
-      `%`, device class battery).
-- [ ] **4.2 ~2 s cadence:** the fast-tier coordinator polls every 2 s
-      (`FAST_SCAN_INTERVAL = 2`). Two ways to observe:
-      - *Live change latency (primary):* watch the sensor during a
-        charge/discharge transition — the state should move within ~2 s of
-        the real change.
+- [ ] **4.1 Entity shape (ticket #2 amended):** the entry carries **three
+      devices** — **Battery** (manufacturer GoodWe, model
+      **GW9.0-BAT-D-G20**), **Inverter** (model **GW9.999K-EHA-G20**) and
+      **Meter** (manufacturer GoodWe) — with eight entities:
+      - Battery: `sensor.battery_state_of_charge` (unit `%`, device class
+        battery — slow tier ~10 s), `sensor.battery_power` (W, device class
+        power, negative = charge), `sensor.battery_current` (A, device
+        class current, negative = charge), `sensor.battery_mode` (label:
+        none/standby/discharging/charging).
+      - Inverter: `sensor.inverter_pv_power` (W), `sensor.inverter_power`
+        (W), `sensor.inverter_work_mode` (label; expect **on-grid**).
+      - Meter: `sensor.meter_grid_exchange` (W; **sign convention pending
+        cross-check** against the SEMS app — note the observed direction
+        when charging/discharging).
+- [ ] **4.2 Cadence (two tiers):** the fast tier polls every 2 s
+      (`FAST_SCAN_INTERVAL = 2`), the slow tier every 10 s
+      (`SLOW_SCAN_INTERVAL = 10`, independently configurable). Observe:
+      - *Live change latency (primary):* watch `sensor.battery_power`
+        during a charge/discharge transition — the state should move
+        within ~2 s of the real change. `sensor.battery_state_of_charge`
+        and `sensor.inverter_work_mode` update on the ~10 s slow tier
+        (SOC moves slowly anyway; work mode is stable on-grid).
       - *Failure-warning cadence (secondary):* unplug the dongle's LAN
-        cable (see 4.4). The first `dongle read failed (N consecutive): …`
-        warnings appear once per ~2 s poll cycle (N = 1, 2, 3 roughly 2 s
-        apart) before the backoff schedule takes over.
+        cable (see 4.4). Warnings `dongle read failed (N consecutive): …`
+        appear once per tier poll cycle — ~2 s apart for the fast tier,
+        ~10 s apart for the slow tier (N = 1, 2, 3 per tier) before the
+        backoff schedule takes over.
 - [ ] **4.3 pymodbus version on the server:** the manifest requires
       `pymodbus>=3.11.2`; HA core 2026.12 pins `pymodbus==3.13.1`
       (`package_constraints.txt`), so **expect 3.13.1** on the server.
@@ -176,23 +192,24 @@ Checks (each one is a pass/fail item):
       checks 3.x and the soak double as its compatibility proof. (Behavioral
       floor: if the requirement could not be satisfied, the config flow in
       §3 would have failed to set up.)
-- [ ] **4.4 Fail-safe (never stale-as-fresh):** with the integration running,
-      unplug the dongle's LAN cable. Expect:
-      - a `dongle read failed (N consecutive): …` warning each ~2 s cycle
-        (counter rising 1 → 2 → 3);
-      - after the **3rd consecutive failure** the client is closed, the
-        sensor goes **unavailable**, and the log shows
-        `dongle unavailable; next reconnect attempt in 5.0s` (debug level);
-        the listener notification fires exactly once on that transition.
-        Timing: ≈5–10 s after the pull (read timeout 2 s, no client
-        retries, 2 s poll interval);
-      - retries then follow the coordinator backoff via
-        `UpdateFailed(retry_after=…)`: next attempt ≈+5 s, then +10 s, +20 s,
-        +40 s, +60 s (capped) — while the dongle stays down.
-      Replug the cable. Expect the next scheduled attempt to reconnect and
-      the sensor to return to available with a fresh value within one
-      backoff window (≤60 s); the last *stale* value is never served as
-      fresh while unavailable (`serveable_data` is None).
+- [ ] **4.4 Fail-safe (never stale-as-fresh, per tier):** with the
+      integration running, unplug the dongle's LAN cable. Expect:
+      - a `dongle read failed (N consecutive): …` warning per tier per
+        cycle (each tier counts its own failures 1 → 2 → 3; fast tier
+        cycles ~every 2 s, slow tier ~every 10 s);
+      - after the **3rd consecutive failure on a tier** the shared client
+        is closed, that tier's entities go **unavailable**, and the log
+        shows `dongle unavailable; next reconnect attempt in 5.0s`
+        (debug level); the listener notification fires exactly once on
+        that transition per tier. Timing: ≈5–15 s after the pull (read
+        timeout 2 s, no client retries, 2 s / 10 s poll intervals);
+      - retries then follow each coordinator's backoff via
+        `UpdateFailed(retry_after=…)`: next attempt ≈+5 s, then +10 s,
+        +20 s, +40 s, +60 s (capped) — while the dongle stays down.
+      Replug the cable. Expect the next scheduled attempt to reconnect
+      and the entities to return to available with fresh values within
+      one backoff window (≤60 s); the last *stale* value is never served
+      as fresh while unavailable (`serveable_data` is None per tier).
 
 ## 5. Plausibility ranges
 
@@ -204,11 +221,25 @@ Checks (each one is a pass/fail item):
       `SOC @37007 out of range` warning in the logs is a hard stop, not a
       blip. Reference observation: the last live probe read **92 %** on
       **2026-12-21** (decimal address 37007, FC03, plain integer percent).
-- [ ] **Powers within nameplate limits:** applies once ticket #2's power
-      entities land (out of scope for ticket #3). Reference nameplate:
-      inverter GW9.999K-EHA-G20 → 9.999 kW class; battery per
-      GW9.0-BAT-D-G20 datasheet. Any future power value outside the
-      nameplate is a decode bug, not a rounding artifact.
+- [ ] **Powers within nameplate limits (ticket #2 entities now live):**
+      `sensor.battery_power`, `sensor.battery_current`,
+      `sensor.inverter_pv_power`, `sensor.inverter_power` and
+      `sensor.meter_grid_exchange` stay within nameplate limits. Reference
+      nameplate: inverter GW9.999K-EHA-G20 → 9.999 kW class; battery per
+      GW9.0-BAT-D-G20 datasheet. Field-verified reference observation
+      (2026-12-21, charging): battery power −504…−713 W, battery current
+      −4.1 A, PV power 2435–2446 W, inverter power 1496–1719 W, grid
+      exchange −128…+33 W. Any power value outside the nameplate is a
+      decode bug, not a rounding artifact.
+- [ ] **Grid-exchange sign cross-check (ticket #2 pending item):**
+      observe `sensor.meter_grid_exchange` direction against the SEMS app
+      while the battery charges and while it discharges; record whether
+      positive = import or export, then clear the PENDING flag in the
+      entity description (strings.json `meter_grid_exchange`).
+- [ ] **Dashboard plausibility vs SEMS:** during the demo-dashboard field
+      test, compare the power-flow values against the SEMS app at the
+      same moment (PV, battery charge/discharge, grid exchange); they
+      should agree within metering tolerance.
 - [ ] **No unavailable storms:** unavailable transitions only coincide with
       real network/dongle events (§4.4), never spontaneously.
 

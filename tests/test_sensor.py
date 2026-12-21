@@ -1,10 +1,13 @@
 """Sensor platform + integration setup (HA-level, PHACC), backed by the
 fake Modbus TCP dongle.
 
-Acceptance criteria covered here: a Battery device with a single SOC sensor
-appears; SOC is plain integer percent; after 3 consecutive read failures the
-entity goes unavailable (stale value never served as fresh) and recovers on
-a successful read.
+Acceptance criteria covered here (ticket #1 identity, kept green through
+the ticket #2 amendment): a Battery device with the SOC sensor appears;
+SOC is plain integer percent; after 3 consecutive slow-tier read failures
+the entity goes unavailable (stale value never served as fresh) and
+recovers on a successful read; unloading shuts both tiers down. The full
+three-device / eight-entity shape is asserted in
+tests/test_sensor_platform.py.
 """
 
 from __future__ import annotations

@@ -2,11 +2,11 @@
 
 A **local-only** Home Assistant custom integration for the GoodWe GW9.999K-EHA-G20 hybrid inverter and its battery, speaking Modbus TCP directly to the LAN dongle. No cloud, no SEMS API.
 
-> **Status: field-test phase.** Live battery SOC over local Modbus TCP (FC03 decimal address `37007`), UI config flow with Modbus connectivity verification, fail-safe unavailable/backoff handling, and fake-slave tests are implemented and unit-tested on branch `integration`. The HACS install loop is validated for packaging (see `docs/packaging-validation.md`) and is being field-tested on a real HA 2026.12 server (see `docs/field-test.md`). Remaining telemetry registers are in progress. See `docs/adr/` for decisions and `GLOSSARY.md` for language.
+> **Status: field-test phase.** Two-tier local Modbus TCP telemetry (ticket #2): a fast tier (~2 s) carrying battery power/current/mode, PV power, inverter power and grid exchange across **Battery**, **Inverter** and **Meter** devices, and a slow tier (~10 s, independently configurable) carrying state of charge (FC03 decimal address `37007`) and work mode (`35187`). UI config flow with Modbus connectivity verification, per-tier fail-safe unavailable/backoff handling, and fake-slave tests are implemented and unit-tested on branch `integration`. The HACS install loop is validated for packaging (see `docs/packaging-validation.md`) and is being field-tested on a real HA 2026.12 server (see `docs/field-test.md`). Remaining telemetry registers are in progress. See `docs/adr/` for decisions and `GLOSSARY.md` for language.
 
 ## Scope
 
-- **v1 (read-only):** full telemetry capture across Inverter, Battery (BMS), and Grid Meter devices, with tiered polling (fast tier ~2 s for live power/SOC values, slow tier ~10 s for the rest).
+- **v1 (read-only):** full telemetry capture across Inverter, Battery (BMS), and Grid Meter devices, with tiered polling (fast tier ~2 s for live power values and battery mode, slow tier ~10 s for SOC, work mode and the rest).
 - **Phase 2 (control):** TOU time-group toggles, fast charge, EMS mode, and power-limit entities over the proven FC16 write levers.
 - Ambiguous-scale registers ship **raw values only** until scales are cross-checked.
 
@@ -55,8 +55,14 @@ Two paths — follow either one **literally**. The full field-test checklist
    submit. The flow verifies the dongle really answers Modbus before
    accepting; a wrong IP fails with an explicit error instead of a silent
    hang.
-8. You get a **Battery** device (GoodWe GW9.0-BAT-D-G20) with one sensor:
-   `sensor.battery_state_of_charge` (%, ~2 s fast-tier polling).
+8. You get three devices — **Battery** (GoodWe GW9.0-BAT-D-G20),
+   **Inverter** (GW9.999K-EHA-G20) and **Meter** — carrying the power-flow
+   sensors: `sensor.battery_power`, `sensor.battery_current`,
+   `sensor.battery_mode`, `sensor.inverter_pv_power`,
+   `sensor.inverter_power`, `sensor.meter_grid_exchange` (fast tier, ~2 s),
+   plus `sensor.battery_state_of_charge` (%, device class battery) and
+   `sensor.inverter_work_mode` (slow tier, ~10 s). The grid-exchange sign
+   convention is flagged pending cross-check against the SEMS app.
 
 Versions offered by HACS/Marketplace come from **published GitHub
 releases** (a bare tag is not enough —
