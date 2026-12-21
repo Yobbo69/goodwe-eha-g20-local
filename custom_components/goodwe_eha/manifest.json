@@ -1,5 +1,4 @@
 {
-  "$schema": "http://json.schemastore.org/home-assistant",
   "domain": "goodwe_eha",
   "name": "GoodWe EHA G20 (Local Modbus)",
   "codeowners": ["@Yobbo69"],
