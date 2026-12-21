@@ -174,6 +174,52 @@ async def dongle():
     await d.close()
 
 
+def _patch_localhost_resolution() -> None:
+    """Order IPv4 loopback before IPv6 for 'localhost' (Windows).
+
+    Windows getaddrinfo resolves 'localhost' to ::1 first; a closed IPv6
+    loopback port HANGS on Windows (no immediate refusal), so a client
+    with a short connect timeout (pymodbus: 0.3 s in tests) burns its
+    whole budget on the IPv6 attempt and never falls back to the IPv4
+    listener the fake slave binds. Linux CI resolves localhost
+    127.0.0.1-first (or ::1 refuses instantly), so the suite was written
+    against that order.
+
+    PHACC re-installs its own ``socket.getaddrinfo`` wrapper in every
+    test's ``pytest_runtest_setup`` (delegating to the private
+    ``_real_getaddrinfo`` it captured at plugin import), so patching
+    ``socket.getaddrinfo`` at configure time would be clobbered. Instead
+    wrap PHACC's captured real function: its per-test closure reads the
+    module global at call time, so the IPv4-first ordering survives.
+
+    Test-only shim; only 'localhost' ordering changes. Explicit IPs and
+    other hostnames are untouched; on Linux the stable sort is a no-op
+    (127.0.0.1 already comes first).
+    """
+    import socket as _socket
+
+    try:
+        from pytest_homeassistant_custom_component import plugins as _phacc_plugins
+    except ImportError:  # pragma: no cover — PHACC is a test requirement
+        return
+
+    original = getattr(_phacc_plugins, "_real_getaddrinfo", None)
+    if original is None or getattr(original, "_goodwe_localhost_shim", False):
+        return  # idempotent
+
+    def _ipv4_first_getaddrinfo(host, port, *args, **kwargs):
+        infos = original(host, port, *args, **kwargs)
+        if isinstance(host, str) and host.lower() == "localhost":
+            infos = sorted(
+                infos,
+                key=lambda info: 0 if info[0] == _socket.AF_INET else 1,
+            )
+        return infos
+
+    _ipv4_first_getaddrinfo._goodwe_localhost_shim = True  # type: ignore[attr-defined]
+    _phacc_plugins._real_getaddrinfo = _ipv4_first_getaddrinfo  # type: ignore[attr-defined]
+
+
 def pytest_configure() -> None:
     """Swap PHACC's blanket socket disable for a loopback-only variant.
 
@@ -185,7 +231,10 @@ def pytest_configure() -> None:
     Also installs the Windows frame-detector shim (see
     ``_patch_frame_detector``): HA's integration-frame matcher is
     POSIX-only, which turns deprecated ``via_device`` usage into a
-    RuntimeError in every config-entry test on Windows.
+    RuntimeError in every config-entry test on Windows. And the
+    localhost-resolution shim (``_patch_localhost_resolution``) so
+    short-timeout Modbus clients reach the IPv4 fake slave.
     """
     pytest_socket.disable_socket = _patched_disable_socket
     _patch_frame_detector()
+    _patch_localhost_resolution()
