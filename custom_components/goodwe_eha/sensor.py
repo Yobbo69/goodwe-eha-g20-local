@@ -24,6 +24,14 @@ amended 2026-12-21) — the rest of the build follows them:
 Availability follows each entity's own tier coordinator: after 3
 consecutive read failures on that tier the entity goes unavailable and
 the last value is no longer served (never stale-as-fresh).
+
+Ticket #4 (2026-12-21) extends the slow tier with 44 telemetry
+entities (PV strings + MPPT powers, per-phase V/I/freq/power, rated
+power and load powers, meter energy/power/V/I, BMS SOH + raw detail).
+They are declared as a spec table (`_SensorSpec` / `_SLOW_TIER_SPECS`)
+below instead of per-entity classes; raw-only registers carry no
+device class and no unit, and their descriptions document the
+unresolved scale (GLOSSARY: raw-only register rule).
 """
 
 from __future__ import annotations
