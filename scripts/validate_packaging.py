@@ -3,7 +3,7 @@
 Runs inside the PHACC test environment (Python >= 3.14, homeassistant
 2026.10.4 pinned by pytest-homeassistant-custom-component):
 
-    PYTHONPATH= uv run python scripts/validate_packaging.py
+    .venv/bin/python scripts/validate_packaging.py
 
 What is checked, and against which rules (full citations in
 docs/packaging-validation.md):
@@ -27,26 +27,32 @@ docs/packaging-validation.md):
    home-assistant/core@2026.12.0 ``script/hassfest/manifest.py`` (domain ==
    directory name, no core-domain collision, ``iot_class`` from the supported
    set, ``integration_type`` from the ``IntegrationType`` enum, ``version``
-   present and version-strategy-valid, ``requirements`` parseable by the real
-   ``homeassistant.requirements.parse_requirements``).
+   present and version-strategy-valid, all ``requirements`` parseable and
+   satisfied in the test environment).
 6. Real HA load path — ``homeassistant.loader.async_get_custom_components``
    against a temp config directory laid out exactly like a HACS install
    (``<config>/custom_components/goodwe_eha/``).
+7. Translations parity with HA Core ``script/hassfest/translations.py`` —
+   ``strings.json`` matches ``translations/en.json``, no ``[%key:...]``
+   references, strict ``ENTITY_TRANSLATION_SCHEMA`` keys (disallowing
+   ``description``), valid flow step keys, no leading/trailing spaces, and
+   no inline URLs.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata as _md
 import json
 import pathlib
 import re
 import shutil
 import sys
 import tempfile
+from functools import lru_cache
 from urllib.parse import urlparse
 
-import voluptuous as vol
-from voluptuous.humanize import humanize_error
+import probatio as vol
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOMAIN = "goodwe_eha"
@@ -115,8 +121,8 @@ HACS_MANIFEST_JSON_SCHEMA = vol.Schema(
     extra=vol.PREVENT_EXTRA,
 )
 
+from awesomeversion import AwesomeVersion, AwesomeVersionStrategy  # noqa: E402
 from homeassistant.helpers.config_validation import url as _ha_url_validator  # noqa: E402
-from awesomeversion import AwesomeVersion  # noqa: E402
 
 INTEGRATION_MANIFEST_JSON_SCHEMA = vol.Schema(
     {
@@ -135,8 +141,8 @@ INTEGRATION_MANIFEST_JSON_SCHEMA = vol.Schema(
 #   script/hassfest/manifest.py — CUSTOM_INTEGRATION_MANIFEST_SCHEMA +
 #     validate_manifest + verify_version + SUPPORTED_IOT_CLASSES
 #   packages/hassfest/hassfest/model.py — IntegrationType enum
-# Re-expressed with voluptuous because hassfest now depends on `probatio`
-# (not available in the PHACC environment); the rule set is identical.
+#   script/hassfest/translations.py — ENTITY_TRANSLATION_SCHEMA + flow keys
+# Uses `probatio` directly (Home Assistant Core 2026.9+ validation engine).
 # --------------------------------------------------------------------------
 SUPPORTED_IOT_CLASSES = [
     "assumed_state",
@@ -150,6 +156,19 @@ INTEGRATION_TYPES = {"device", "entity", "hardware", "helper", "hub", "service",
 _VERSION_STRATEGIES_OK = ("CALVER", "SEMVER", "SIMPLEVER", "BUILDVER", "PEP440")
 _CORE_DOC_BASE = "https://www.home-assistant.io/integrations"
 
+_ALLOWED_ENTITY_KEYS = {"name", "state", "state_attributes", "unit_of_measurement"}
+_ALLOWED_FLOW_STEP_KEYS = {
+    "title",
+    "description",
+    "data",
+    "data_description",
+    "sections",
+    "menu_options",
+    "menu_option_descriptions",
+    "submit",
+}
+_URL_RE = re.compile(r"https?://", re.IGNORECASE)
+
 results: list[tuple[bool, str]] = []
 
 
@@ -160,6 +179,89 @@ def check(ok: bool, label: str, detail: str = "") -> None:
     if detail:
         line += f" — {detail}"
     print(line)
+
+
+def _iter_leaf_strings(obj: object, path: str = ""):
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            child = f"{path}.{key}" if path else str(key)
+            yield from _iter_leaf_strings(value, child)
+    elif isinstance(obj, str):
+        yield path, obj
+
+
+def _validate_translations(integ_dir: pathlib.Path) -> None:
+    strings_path = integ_dir / "strings.json"
+    en_path = integ_dir / "translations" / "en.json"
+    strings_text = strings_path.read_text(encoding="utf-8")
+    en_text = en_path.read_text(encoding="utf-8")
+    strings_data = json.loads(strings_text)
+    en_data = json.loads(en_text)
+
+    check(
+        strings_text == en_text,
+        "translations: strings.json and translations/en.json match exactly",
+    )
+
+    key_refs = [
+        path for path, val in _iter_leaf_strings(en_data) if "[%key:" in val
+    ]
+    check(
+        not key_refs,
+        "translations: translations/en.json contains no [%key:...] references",
+        f"found in {key_refs}" if key_refs else "",
+    )
+
+    bad_entity_keys: list[str] = []
+    for entity_domain, entries in strings_data.get("entity", {}).items():
+        if not isinstance(entries, dict):
+            bad_entity_keys.append(f"entity.{entity_domain} (not a mapping)")
+            continue
+        for trans_key, entry in entries.items():
+            if not isinstance(entry, dict):
+                bad_entity_keys.append(f"entity.{entity_domain}.{trans_key} (not a mapping)")
+                continue
+            extra = sorted(set(entry.keys()) - _ALLOWED_ENTITY_KEYS)
+            if extra:
+                bad_entity_keys.append(
+                    f"entity.{entity_domain}.{trans_key}: unexpected {extra}"
+                )
+    check(
+        not bad_entity_keys,
+        "translations: entity.<domain>.<key> keys match hassfest ENTITY_TRANSLATION_SCHEMA",
+        f"{len(bad_entity_keys)} violation(s): {bad_entity_keys[:3]}" if bad_entity_keys else "",
+    )
+
+    bad_flow_keys: list[str] = []
+    for section in ("config", "options"):
+        steps = strings_data.get(section, {}).get("step", {})
+        if not isinstance(steps, dict):
+            bad_flow_keys.append(f"{section}.step (not a mapping)")
+            continue
+        for step_id, step_body in steps.items():
+            if not isinstance(step_body, dict):
+                bad_flow_keys.append(f"{section}.step.{step_id} (not a mapping)")
+                continue
+            extra = sorted(set(step_body.keys()) - _ALLOWED_FLOW_STEP_KEYS)
+            if extra:
+                bad_flow_keys.append(f"{section}.step.{step_id}: unexpected {extra}")
+    check(
+        not bad_flow_keys,
+        "translations: flow step keys match hassfest schema",
+        f"{bad_flow_keys}" if bad_flow_keys else "",
+    )
+
+    bad_leaves: list[str] = []
+    for path, val in _iter_leaf_strings(strings_data):
+        if val != val.strip():
+            bad_leaves.append(f"{path}: leading/trailing whitespace")
+        if _URL_RE.search(val):
+            bad_leaves.append(f"{path}: inline URL")
+    check(
+        not bad_leaves,
+        "translations: leaf strings have no outer whitespace or inline URLs",
+        f"{bad_leaves}" if bad_leaves else "",
+    )
 
 
 def main() -> int:
@@ -185,19 +287,13 @@ def main() -> int:
         HACS_MANIFEST_JSON_SCHEMA(hacs_json)
         check(True, "hacs.json validates against HACS_MANIFEST_JSON_SCHEMA")
     except vol.Invalid as err:
-        check(False, "hacs.json validates against HACS_MANIFEST_JSON_SCHEMA",
-              humanize_error(hacs_json, err))
+        check(False, "hacs.json validates against HACS_MANIFEST_JSON_SCHEMA", str(err))
     if hacs_json.get("zip_release") and not hacs_json.get("filename"):
         check(False, "hacs.json zip_release/filename rule")
     else:
         check(True, "hacs.json zip_release/filename rule (not applicable)")
 
     # ---- 3. HACS minimum-HA-version gate simulation -----------------------
-    # hacs/integration repositories/base.py: can_download uses
-    # version_left_higher_or_equal_then_right(ha_version.string, min).
-    from functools import lru_cache
-    from awesomeversion import AwesomeVersionStrategy
-
     @lru_cache(maxsize=1024)
     def _higher(left: str, right: str):
         lv, rv = AwesomeVersion(left), AwesomeVersion(right)
@@ -213,7 +309,6 @@ def main() -> int:
 
     min_ha = hacs_json.get("homeassistant")
     if min_ha:
-        # Target server runs HA 2026.12 (release string 2026.12.0 / patch).
         gate_26120 = vleq("2026.12.0", min_ha)
         gate_26121 = vleq("2026.12.1", min_ha)
         gate_2611 = not vleq("2026.11.9", min_ha)
@@ -232,15 +327,18 @@ def main() -> int:
         INTEGRATION_MANIFEST_JSON_SCHEMA(manifest)
         check(True, "manifest.json validates against HACS INTEGRATION_MANIFEST_JSON_SCHEMA")
     except vol.Invalid as err:
-        check(False, "manifest.json validates against HACS INTEGRATION_MANIFEST_JSON_SCHEMA",
-              humanize_error(manifest, err))
+        check(
+            False,
+            "manifest.json validates against HACS INTEGRATION_MANIFEST_JSON_SCHEMA",
+            str(err),
+        )
 
     # ---- 5. Home Assistant manifest rules (hassfest, custom) --------------
     check(manifest.get("domain") == DOMAIN and DOMAIN == integ_dir.name,
           "manifest domain matches directory name (hassfest validate_manifest)")
     check(bool(re.fullmatch(r"[a-z0-9_]+", manifest.get("domain", ""))),
           "domain is a valid lowercase Python identifier")
-    check(manifest.get("name"), "manifest has name")
+    check(bool(manifest.get("name")), "manifest has name")
     check(manifest.get("integration_type") in INTEGRATION_TYPES,
           "integration_type in IntegrationType enum (hassfest model.py)",
           str(manifest.get("integration_type")))
@@ -266,33 +364,36 @@ def main() -> int:
     check(isinstance(manifest.get("codeowners"), list)
           and all(re.fullmatch(r"@[A-Za-z0-9-]+", c) for c in manifest["codeowners"]),
           "codeowners is a list of @user strings")
-    check(isinstance(manifest.get("requirements"), list),
-          "requirements is a list")
-    # Real PEP 508 parse + satisfaction against the pymodbus this repo is
-    # tested with (the same check the field test runs on the HA server).
-    try:
-        from packaging.requirements import Requirement
-        from packaging.specifiers import SpecifierSet
-    except ImportError:
-        check(False, "requirements parse as PEP 508 (packaging unavailable)")
-        parsed_reqs = None
-    else:
+    reqs = manifest.get("requirements")
+    check(isinstance(reqs, list) and len(reqs) > 0, "requirements is a non-empty list")
+    if isinstance(reqs, list) and reqs:
         try:
-            req = Requirement(manifest["requirements"][0])
-            import importlib.metadata as _md
-
-            installed = _md.version(req.name)
-            satisfies = SpecifierSet(str(req.specifier)).contains(installed)
-            check(True, "requirements parse as PEP 508 (packaging.requirements)",
-                  f"{req.name}{req.specifier}; test-env {req.name}=={installed} "
-                  f"satisfies: {satisfies}")
-        except Exception as err:  # noqa: BLE001
-            check(False, "requirements parse as PEP 508 (packaging.requirements)", str(err))
+            from packaging.requirements import Requirement
+            from packaging.specifiers import SpecifierSet
+        except ImportError:
+            check(False, "requirements parse as PEP 508 (packaging unavailable)")
+        else:
+            for req_str in reqs:
+                try:
+                    req = Requirement(req_str)
+                    installed = _md.version(req.name)
+                    satisfies = SpecifierSet(str(req.specifier)).contains(installed)
+                    check(
+                        satisfies,
+                        f"requirement satisfies installed version: {req_str}",
+                        f"test-env {req.name}=={installed} satisfies: {satisfies}",
+                    )
+                except Exception as err:  # noqa: BLE001
+                    check(
+                        False,
+                        f"requirement satisfies installed version: {req_str}",
+                        str(err),
+                    )
     check(isinstance(manifest.get("config_flow"), bool), "config_flow is a bool")
 
     # ---- 6. real HA load path ---------------------------------------------
-    from homeassistant.core import HomeAssistant
     from homeassistant import loader as ha_loader
+    from homeassistant.core import HomeAssistant
 
     async def _load() -> object:
         tmp = tempfile.mkdtemp()
@@ -327,6 +428,9 @@ def main() -> int:
               "domain does not collide with a core integration directory",
               f"core has 'goodwe' (cloud/SEMS); '{DOMAIN}' is distinct")
         check(integration.config_flow is True, "loader reports config_flow=True")
+
+    # ---- 7. translations parity with hassfest -----------------------------
+    _validate_translations(integ_dir)
 
     failed = [label for ok, label in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")

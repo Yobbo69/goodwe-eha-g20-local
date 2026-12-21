@@ -26,23 +26,21 @@ Verified constraint (2026-12-21, sources at the bottom of this document):
   without an account"* (Marketplace config-flow strings), and the
   `marketplace/repositories/add` command accepts only a URL + category —
   there is **no token field** anywhere in the custom-repository flow.
-- This repository (`Yobbo69/goodwe-eha-g20-local`) is currently **private**.
+- This repository (`Yobbo69/goodwe-eha-g20-local`) was made **public**
+  for the HACS/Marketplace field test (v0.1.0-dev.1+).
 
-**Action:** for the HACS/Marketplace install path, make the repository
-**public** (permanently, or temporarily for the duration of the field test,
-then flip back). If you keep it private, skip Path A entirely and use
-**Path B (manual copy)** in §8, which works with a private repository.
+**Action:** if you ever mirror or fork it privately, keep it public for the
+HACS/Marketplace install path or use **Path B (manual copy)** in §8, which
+works with a private repository.
 
 ### 0.2 Dev releases for the update-path test **[USER]**
 
 HACS/Marketplace offers versions from **published GitHub releases** — a bare
 tag is invisible to it ("Just publishing tags is not enough, you need to
 publish releases" — HACS publish docs). With no releases at all, HACS tracks
-the repository's **default branch** (`main`) — which currently does not
-contain the working integration code. So for the update-path test (§7):
+the repository's **default branch** (`main`). For the update-path test (§7):
 
-1. Tag the tip of `integration` as `v0.1.0-dev.1` (see §7.1 for the
-   convention).
+1. Tag the commit to test as `v0.1.0-dev.N` (see §7.1 for the convention).
 2. Publish it as a GitHub **release** — leave the *pre-release* checkbox
    **unchecked** so it appears as a normal version (checked pre-releases are
    hidden unless the repository's Pre-release switch is turned on).
@@ -145,13 +143,19 @@ Checks (each one is a pass/fail item):
       `GoodWe EHA G20 (<host>)`.
 - [ ] **3.4 Duplicate guard (optional):** start the flow again with the same
       host. Expect the abort message *"This dongle is already configured."*
+- [ ] **3.5 Reconfigure & Options flow (optional):** open the integration's
+      **Reconfigure** dialog and verify host/port/unit id pre-fill and keep
+      the same entry/entity history on save; open **Configure** (options
+      flow) and verify `fast_scan_interval` (default `2`) and
+      `slow_scan_interval` (default `10`) are editable independently.
 
 ## 4. Runtime checks
 
 - [ ] **4.1 Entity shape (ticket #2 amended + ticket #4 telemetry):** the entry carries **three
-      devices** — **Battery** (manufacturer GoodWe, model
-      **GW9.0-BAT-D-G20**), **Inverter** (model **GW9.999K-EHA-G20**) and
-      **Meter** (manufacturer GoodWe). Ticket #2's eight entities:
+      devices** — **Inverter** (manufacturer GoodWe, model
+      **GW9.999K-EHA-G20**), **Battery** (model **GW9.0-BAT-D-G20**,
+      `via_device` Inverter) and **Meter** (manufacturer GoodWe,
+      `via_device` Inverter). Ticket #2's eight entities:
       - Battery: `sensor.battery_state_of_charge` (unit `%`, device class
         battery — slow tier ~10 s), `sensor.battery_power` (W, device class
         power, negative = charge), `sensor.battery_current` (A, device
@@ -167,15 +171,18 @@ Checks (each one is a pass/fail item):
       meter energy/power/V/I, BMS SOH + raw detail — on the same three
       devices.
 - [ ] **4.2 Cadence (two tiers):** the fast tier polls every 2 s
-      (`FAST_SCAN_INTERVAL = 2`), the slow tier every 10 s
-      (`SLOW_SCAN_INTERVAL = 10`, independently configurable). Observe:
+      (`FAST_SCAN_INTERVAL = 2`, logger name `goodwe_eha_fast`), the slow
+      tier every 10 s (`SLOW_SCAN_INTERVAL = 10`, logger name
+      `goodwe_eha_slow`, configurable in the options flow). Observe:
       - *Live change latency (primary):* watch `sensor.battery_power`
         during a charge/discharge transition — the state should move
         within ~2 s of the real change. `sensor.battery_state_of_charge`
         and `sensor.inverter_work_mode` update on the ~10 s slow tier
         (SOC moves slowly anyway; work mode is stable on-grid).
       - *Failure-warning cadence (secondary):* unplug the dongle's LAN
-        cable (see 4.4). Warnings `dongle read failed (N consecutive): …`
+        cable (see 4.4). Warnings
+        `goodwe_eha_fast: dongle read failed (N consecutive): …` and
+        `goodwe_eha_slow: dongle read failed (N consecutive): …`
         appear once per tier poll cycle — ~2 s apart for the fast tier,
         ~10 s apart for the slow tier (N = 1, 2, 3 per tier) before the
         backoff schedule takes over.
@@ -198,12 +205,14 @@ Checks (each one is a pass/fail item):
       §3 would have failed to set up.)
 - [ ] **4.4 Fail-safe (never stale-as-fresh, per tier):** with the
       integration running, unplug the dongle's LAN cable. Expect:
-      - a `dongle read failed (N consecutive): …` warning per tier per
-        cycle (each tier counts its own failures 1 → 2 → 3; fast tier
-        cycles ~every 2 s, slow tier ~every 10 s);
-      - after the **3rd consecutive failure on a tier** the shared client
-        is closed, that tier's entities go **unavailable**, and the log
-        shows `dongle unavailable; next reconnect attempt in 5.0s`
+      - a `goodwe_eha_<tier>: dongle read failed (N consecutive): …`
+        warning per tier per cycle (each tier counts its own failures
+        1 → 2 → 3; fast tier cycles ~every 2 s, slow tier ~every 10 s);
+      - after the **3rd consecutive failure on a tier**, transport errors
+        close the shared client (register-level protocol errors do NOT
+        close it, so the other tier stays healthy), that tier's entities
+        go **unavailable**, and the log shows
+        `goodwe_eha_<tier>: dongle unavailable; next reconnect attempt in 5.0s`
         (debug level); the listener notification fires exactly once on
         that transition per tier. Timing: ≈5–15 s after the pull (read
         timeout 2 s, no client retries, 2 s / 10 s poll intervals);
@@ -230,11 +239,13 @@ Checks (each one is a pass/fail item):
         **1.1 A**; S/T zero (single-phase).
       - *Energy-totals anomaly watch:* `sensor.meter_energy_sell` /
         `meter_energy_buy` were observed **0.0 / 0.0 and NOT
-        accumulating** on 2026-12-21. Watch them over the soak (§6): if
-        they stay 0.0 while real energy flows (compare against the SEMS
-        app's daily yield/import-export figures), the meter totals are
-        not being populated by the firmware — a device-side anomaly,
-        not a decode bug (the decode follows the official float32 type).
+        accumulating** on 2026-12-21, and **`state_class` is withheld**
+        until verified so unconfirmed stats cannot enter Energy Dashboard
+        or long-term statistics. Watch them over the soak (§6): if they
+        stay 0.0 while real energy flows (compare against the SEMS app's
+        daily yield/import-export figures), the meter totals are not
+        being populated by the firmware — a device-side anomaly, not a
+        decode bug (the decode follows the official float32 type).
         Record the outcome; do not "fix" the decode.
       - *Raw-only entities (no unit, no device class — plain integers):*
         `sensor.inverter_rated_power_raw` (observed **16384**),
@@ -249,7 +260,7 @@ Checks (each one is a pass/fail item):
         house load); record which plausible scale (if any) matches —
         that is what promotes a raw entity to a scaled one later.
       - *BMS SOH:* `sensor.battery_state_of_health` = **100 %**
-        (plain integer percent).
+        (plain integer percent, validated `0..100`).
       - *Fail-safe coverage:* the §4.4 unplug test now also makes all 44
         telemetry entities unavailable (they ride the same slow-tier
         failure budget); the fast-tier entities must be unaffected.
