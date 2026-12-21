@@ -28,6 +28,8 @@ the last value is no longer served (never stale-as-fresh).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -43,9 +45,53 @@ from .coordinator import (
     DATA_KEY_BATTERY_CURRENT,
     DATA_KEY_BATTERY_MODE,
     DATA_KEY_BATTERY_POWER,
+    DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
+    DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW,
+    DATA_KEY_BMS_POWER_RAW,
+    DATA_KEY_BMS_RATED_CAPACITY_RAW,
+    DATA_KEY_BMS_SOH,
     DATA_KEY_GRID_EXCHANGE,
     DATA_KEY_INVERTER_POWER,
+    DATA_KEY_LOAD_BACKUP_RAW,
+    DATA_KEY_LOAD_TOTAL_RAW,
+    DATA_KEY_METER_ENERGY_BUY,
+    DATA_KEY_METER_ENERGY_SELL,
+    DATA_KEY_METER_POWER_R,
+    DATA_KEY_METER_POWER_S,
+    DATA_KEY_METER_POWER_T,
+    DATA_KEY_METER_POWER_TOTAL,
+    DATA_KEY_METER_CURRENT_R,
+    DATA_KEY_METER_CURRENT_S,
+    DATA_KEY_METER_CURRENT_T,
+    DATA_KEY_METER_VOLTAGE_R,
+    DATA_KEY_METER_VOLTAGE_S,
+    DATA_KEY_METER_VOLTAGE_T,
+    DATA_KEY_MPPT1_POWER,
+    DATA_KEY_MPPT2_POWER,
+    DATA_KEY_MPPT3_POWER,
+    DATA_KEY_MPPT4_POWER,
+    DATA_KEY_PER_PHASE_CURRENT_R,
+    DATA_KEY_PER_PHASE_CURRENT_S,
+    DATA_KEY_PER_PHASE_CURRENT_T,
+    DATA_KEY_PER_PHASE_FREQUENCY_R,
+    DATA_KEY_PER_PHASE_FREQUENCY_S,
+    DATA_KEY_PER_PHASE_FREQUENCY_T,
+    DATA_KEY_PER_PHASE_POWER_R,
+    DATA_KEY_PER_PHASE_POWER_S,
+    DATA_KEY_PER_PHASE_POWER_T,
+    DATA_KEY_PER_PHASE_VOLTAGE_R,
+    DATA_KEY_PER_PHASE_VOLTAGE_S,
+    DATA_KEY_PER_PHASE_VOLTAGE_T,
+    DATA_KEY_PV1_CURRENT,
+    DATA_KEY_PV1_VOLTAGE,
+    DATA_KEY_PV2_CURRENT,
+    DATA_KEY_PV2_VOLTAGE,
+    DATA_KEY_PV3_CURRENT,
+    DATA_KEY_PV3_VOLTAGE,
+    DATA_KEY_PV4_CURRENT,
+    DATA_KEY_PV4_VOLTAGE,
     DATA_KEY_PV_POWER,
+    DATA_KEY_RATED_POWER_RAW,
     DATA_KEY_SOC,
     DATA_KEY_WORK_MODE,
     GoodWeEhaConfigEntry,
@@ -92,6 +138,10 @@ async def async_setup_entry(
             WorkModeSensor(runtime.slow, entry),
             # Meter device — fast tier.
             GridExchangeSensor(runtime.fast, entry),
+            # Ticket #4 slow-tier telemetry (PV strings, per-phase,
+            # loads, meter detail, BMS detail) — spec-driven table.
+            *(_SpecSensor(runtime.slow, entry, spec)
+              for spec in _SLOW_TIER_SPECS),
         ]
     )
 
@@ -274,3 +324,332 @@ class GridExchangeSensor(_TierSensor):
     @property
     def data_key(self) -> str:
         return DATA_KEY_GRID_EXCHANGE
+
+
+# ---------------------------------------------------------------------------
+# Ticket #4: slow-tier telemetry entities.
+#
+# 44 new entities share one shape (role device + translation key + data
+# key + numeric attributes), so they are declared as a spec table and
+# instantiated through _SpecSensor instead of 44 near-identical
+# classes. Raw-only entities (GLOSSARY) carry NO device class and NO
+# unit — plain integers whose descriptions document the unresolved
+# scale/convention.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _SensorSpec:
+    """Static shape of one ticket #4 sensor entity."""
+
+    role: str
+    key: str
+    translation_key: str
+    data_key: str
+    device_class: SensorDeviceClass | None = None
+    unit: str | None = None
+    precision: int | None = None
+    state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
+
+
+_ROLE_MODELS = {"battery": BATTERY_MODEL, "inverter": INVERTER_MODEL}
+
+
+class _SpecSensor(_TierSensor):
+    """One entity built from a _SensorSpec (ticket #4 entity table)."""
+
+    def __init__(
+        self, coordinator: GoodWeTierCoordinator, entry, spec: _SensorSpec
+    ) -> None:
+        super().__init__(coordinator, entry, spec.role, spec.key)
+        self._spec = spec
+        self._attr_translation_key = spec.translation_key
+        self._attr_device_class = spec.device_class
+        self._attr_native_unit_of_measurement = spec.unit
+        self._attr_suggested_display_precision = spec.precision
+        self._attr_state_class = spec.state_class
+        self._attr_device_info = _device_info(
+            entry, spec.role, _ROLE_MODELS.get(spec.role)
+        )
+
+    @property
+    def data_key(self) -> str:
+        return self._spec.data_key
+
+
+def _pv_string_specs(string_no: int) -> list[_SensorSpec]:
+    """PV string V/I specs for one MPPT input (x0.1 V/A, verified)."""
+    voltage_key, current_key = {
+        1: (DATA_KEY_PV1_VOLTAGE, DATA_KEY_PV1_CURRENT),
+        2: (DATA_KEY_PV2_VOLTAGE, DATA_KEY_PV2_CURRENT),
+        3: (DATA_KEY_PV3_VOLTAGE, DATA_KEY_PV3_CURRENT),
+        4: (DATA_KEY_PV4_VOLTAGE, DATA_KEY_PV4_CURRENT),
+    }[string_no]
+    return [
+        _SensorSpec(
+            "inverter",
+            f"pv{string_no}_voltage",
+            f"inverter_pv{string_no}_voltage",
+            voltage_key,
+            device_class=SensorDeviceClass.VOLTAGE,
+            unit="V",
+            precision=1,
+        ),
+        _SensorSpec(
+            "inverter",
+            f"pv{string_no}_current",
+            f"inverter_pv{string_no}_current",
+            current_key,
+            device_class=SensorDeviceClass.CURRENT,
+            unit="A",
+            precision=1,
+        ),
+    ]
+
+
+def _phase_specs(phase: str) -> list[_SensorSpec]:
+    """Per-phase V/I/freq/power specs for one phase letter ('r'/'s'/'t').
+
+    This installation is single-phase: R carries the real values, S/T
+    read 0 — the entities exist for all phases and stay 0.
+    """
+    voltage_key, current_key, frequency_key, power_key = {
+        "r": (
+            DATA_KEY_PER_PHASE_VOLTAGE_R,
+            DATA_KEY_PER_PHASE_CURRENT_R,
+            DATA_KEY_PER_PHASE_FREQUENCY_R,
+            DATA_KEY_PER_PHASE_POWER_R,
+        ),
+        "s": (
+            DATA_KEY_PER_PHASE_VOLTAGE_S,
+            DATA_KEY_PER_PHASE_CURRENT_S,
+            DATA_KEY_PER_PHASE_FREQUENCY_S,
+            DATA_KEY_PER_PHASE_POWER_S,
+        ),
+        "t": (
+            DATA_KEY_PER_PHASE_VOLTAGE_T,
+            DATA_KEY_PER_PHASE_CURRENT_T,
+            DATA_KEY_PER_PHASE_FREQUENCY_T,
+            DATA_KEY_PER_PHASE_POWER_T,
+        ),
+    }[phase]
+    return [
+        _SensorSpec(
+            "inverter",
+            f"phase_{phase}_voltage",
+            f"inverter_phase_{phase}_voltage",
+            voltage_key,
+            device_class=SensorDeviceClass.VOLTAGE,
+            unit="V",
+            precision=1,
+        ),
+        _SensorSpec(
+            "inverter",
+            f"phase_{phase}_current",
+            f"inverter_phase_{phase}_current",
+            current_key,
+            device_class=SensorDeviceClass.CURRENT,
+            unit="A",
+            precision=1,
+        ),
+        _SensorSpec(
+            "inverter",
+            f"phase_{phase}_frequency",
+            f"inverter_phase_{phase}_frequency",
+            frequency_key,
+            device_class=SensorDeviceClass.FREQUENCY,
+            unit="Hz",
+            precision=2,
+        ),
+        _SensorSpec(
+            "inverter",
+            f"phase_{phase}_power",
+            f"inverter_phase_{phase}_power",
+            power_key,
+            device_class=SensorDeviceClass.POWER,
+            unit="W",
+        ),
+    ]
+
+
+def _meter_power_specs() -> list[_SensorSpec]:
+    """Meter per-phase + total active power specs (int32 W)."""
+    return [
+        _SensorSpec(
+            "meter",
+            f"power_{phase}",
+            f"meter_power_{phase}",
+            data_key,
+            device_class=SensorDeviceClass.POWER,
+            unit="W",
+        )
+        for phase, data_key in (
+            ("r", DATA_KEY_METER_POWER_R),
+            ("s", DATA_KEY_METER_POWER_S),
+            ("t", DATA_KEY_METER_POWER_T),
+            ("total", DATA_KEY_METER_POWER_TOTAL),
+        )
+    ]
+
+
+def _meter_vi_specs() -> list[_SensorSpec]:
+    """Meter per-phase voltage/current specs (x0.1, verified)."""
+    specs = []
+    for kind, dc, unit, data_keys in (
+        (
+            "voltage",
+            SensorDeviceClass.VOLTAGE,
+            "V",
+            (
+                DATA_KEY_METER_VOLTAGE_R,
+                DATA_KEY_METER_VOLTAGE_S,
+                DATA_KEY_METER_VOLTAGE_T,
+            ),
+        ),
+        (
+            "current",
+            SensorDeviceClass.CURRENT,
+            "A",
+            (
+                DATA_KEY_METER_CURRENT_R,
+                DATA_KEY_METER_CURRENT_S,
+                DATA_KEY_METER_CURRENT_T,
+            ),
+        ),
+    ):
+        for phase, data_key in zip(("r", "s", "t"), data_keys):
+            specs.append(
+                _SensorSpec(
+                    "meter",
+                    f"{kind}_{phase}",
+                    f"meter_{kind}_{phase}",
+                    data_key,
+                    device_class=dc,
+                    unit=unit,
+                    precision=1,
+                )
+            )
+    return specs
+
+
+# Raw-only spec helper: no device class, no unit, no state class —
+# plain integers per the GLOSSARY raw-only register rule.
+def _raw_spec(role: str, key: str, translation_key: str, data_key: str):
+    return _SensorSpec(
+        role, key, translation_key, data_key, state_class=None
+    )
+
+
+def _mppt_power_specs() -> list[_SensorSpec]:
+    return [
+        _SensorSpec(
+            "inverter",
+            f"mppt{n}_power",
+            f"inverter_mppt{n}_power",
+            data_key,
+            device_class=SensorDeviceClass.POWER,
+            unit="W",
+        )
+        for n, data_key in (
+            (1, DATA_KEY_MPPT1_POWER),
+            (2, DATA_KEY_MPPT2_POWER),
+            (3, DATA_KEY_MPPT3_POWER),
+            (4, DATA_KEY_MPPT4_POWER),
+        )
+    ]
+
+
+_SLOW_TIER_SPECS: list[_SensorSpec] = (
+    # Inverter device — rated power (RAW-ONLY).
+    [
+        _raw_spec(
+            "inverter",
+            "rated_power_raw",
+            "inverter_rated_power_raw",
+            DATA_KEY_RATED_POWER_RAW,
+        )
+    ]
+    # Inverter device — PV strings + MPPT powers.
+    + [
+        spec
+        for n in (1, 2, 3, 4)
+        for spec in _pv_string_specs(n)
+    ]
+    + _mppt_power_specs()
+    # Inverter device — per-phase V/I/freq/power (all phases; S/T stay 0).
+    + [spec for ph in ("r", "s", "t") for spec in _phase_specs(ph)]
+    # Inverter device — load powers (RAW-ONLY).
+    + [
+        _raw_spec(
+            "inverter",
+            "load_backup_power_raw",
+            "inverter_load_backup_power_raw",
+            DATA_KEY_LOAD_BACKUP_RAW,
+        ),
+        _raw_spec(
+            "inverter",
+            "load_total_power_raw",
+            "inverter_load_total_power_raw",
+            DATA_KEY_LOAD_TOTAL_RAW,
+        ),
+    ]
+    # Meter device — energy totals (float32) + powers + V/I.
+    + [
+        _SensorSpec(
+            "meter",
+            "energy_sell",
+            "meter_energy_sell",
+            DATA_KEY_METER_ENERGY_SELL,
+            device_class=SensorDeviceClass.ENERGY,
+            unit="kWh",
+            precision=1,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+        _SensorSpec(
+            "meter",
+            "energy_buy",
+            "meter_energy_buy",
+            DATA_KEY_METER_ENERGY_BUY,
+            device_class=SensorDeviceClass.ENERGY,
+            unit="kWh",
+            precision=1,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+    ]
+    + _meter_power_specs()
+    + _meter_vi_specs()
+    # Battery device — BMS detail.
+    + [
+        _SensorSpec(
+            "battery",
+            "soh",
+            "battery_state_of_health",
+            DATA_KEY_BMS_SOH,
+            unit="%",
+        ),
+        _raw_spec(
+            "battery",
+            "bms_max_charge_current_raw",
+            "battery_bms_max_charge_current_raw",
+            DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
+        ),
+        _raw_spec(
+            "battery",
+            "bms_max_discharge_current_raw",
+            "battery_bms_max_discharge_current_raw",
+            DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW,
+        ),
+        _raw_spec(
+            "battery",
+            "bms_rated_capacity_raw",
+            "battery_bms_rated_capacity_raw",
+            DATA_KEY_BMS_RATED_CAPACITY_RAW,
+        ),
+        _raw_spec(
+            "battery",
+            "bms_power_raw",
+            "battery_bms_power_raw",
+            DATA_KEY_BMS_POWER_RAW,
+        ),
+    ]
+)
