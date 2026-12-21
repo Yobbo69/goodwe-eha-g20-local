@@ -159,9 +159,9 @@ Checks (each one is a pass/fail item):
         none/standby/discharging/charging).
       - Inverter: `sensor.inverter_pv_power` (W), `sensor.inverter_power`
         (W), `sensor.inverter_work_mode` (label; expect **on-grid**).
-      - Meter: `sensor.meter_grid_exchange` (W; **sign convention pending
-        cross-check** against the SEMS app — note the observed direction
-        when charging/discharging).
+      - Meter: `sensor.meter_grid_exchange` (W; **sign confirmed
+        2026-12-21: positive = export, negative = import** — live probe
+        read +6009 W during an owner-verified ~6 kW export).
       Ticket #4 adds **44 telemetry entities** (§4.5): PV strings + MPPT
       powers, per-phase V/I/freq/power, rated power + load powers (raw),
       meter energy/power/V/I, BMS SOH + raw detail — on the same three
@@ -274,11 +274,13 @@ Checks (each one is a pass/fail item):
       −4.1 A, PV power 2435–2446 W, inverter power 1496–1719 W, grid
       exchange −128…+33 W. Any power value outside the nameplate is a
       decode bug, not a rounding artifact.
-- [ ] **Grid-exchange sign cross-check (ticket #2 pending item):**
-      observe `sensor.meter_grid_exchange` direction against the SEMS app
-      while the battery charges and while it discharges; record whether
-      positive = import or export, then clear the PENDING flag in the
-      entity description (strings.json `meter_grid_exchange`).
+- [x] **Grid-exchange sign cross-check (ticket #2 pending item):**
+      RESOLVED 2026-12-21 during an owner-verified ~6 kW export (battery
+      discharging): 35139 read +6009 W, meter total 36025 agreed at
+      +6027 W → **positive = export, negative = import** (signed mirror).
+      PENDING flag cleared in strings.json/translations (commit fa05045).
+      Optional residual: observe a negative value during the next charging
+      session.
 - [ ] **Dashboard plausibility vs SEMS:** during the demo-dashboard field
       test, compare the power-flow values against the SEMS app at the
       same moment (PV, battery charge/discharge, grid exchange); they
