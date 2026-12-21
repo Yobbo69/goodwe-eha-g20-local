@@ -34,11 +34,11 @@ A writable register whose effect on inverter behaviour has been live-verified on
 ### This integration
 
 **Fast tier**:
-The ~2-second polling class for live values that automations and dashboards act on (SOC, battery/grid/PV power, modes).
+The ~2-second polling class for live values that automations and dashboards act on (battery/grid/PV power, battery mode). Amended 2026-12-21 (ticket #2): state of charge and work mode are NOT fast-tier values — they move on the order of percent per minute / state per hour and belong to the slow tier.
 _Avoid_: real-time tier, live tier
 
 **Slow tier**:
-The ~10-second polling class for everything else (PV strings, meter detail, BMS detail, config registers, diagnostic regions).
+The ~10-second polling class for everything else (state of charge, work mode, PV strings, meter detail, BMS detail, config registers, diagnostic regions). Independently configurable from the fast tier; the mechanism tickets #4/#5 will fill.
 _Avoid_: background tier
 
 **Raw-only register**:

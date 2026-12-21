@@ -1,0 +1,86 @@
+# Demo power-flow dashboard — ticket #2 field test
+#
+# Paste into HA: Settings → Dashboards → (edit) → ⋮ → Paste raw dashboard
+# configuration (or merge the `views` into an existing dashboard).
+#
+# Shows the full power flow at the fast-tier cadence (~2 s) with SOC and
+# work mode on the slow tier (~10 s):
+#   Fast (~2 s):  battery power/current/mode, PV power, inverter power,
+#                 grid exchange
+#   Slow (~10 s): state of charge, work mode
+#
+# Field-test plausibility (docs/field-test.md §5): compare these values
+# against the SEMS app at the same moment. Battery power negative =
+# charge; grid-exchange sign convention is PENDING cross-check.
+
+views:
+  - title: Power Flow
+    path: goodwe-power-flow
+    icon: mdi:flash
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Solar
+            icon: mdi:solar-power
+          - type: entity
+            entity: sensor.inverter_pv_power
+            name: PV Power
+          - type: gauge
+            entity: sensor.inverter_pv_power
+            name: PV
+            unit: W
+            min: 0
+            max: 10000
+            severity:
+              - green: 0
+          - type: entity
+            entity: sensor.inverter_power
+            name: Inverter Power
+          - type: entity
+            entity: sensor.inverter_work_mode
+            name: Work Mode (slow ~10 s)
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Battery
+            icon: mdi:battery
+          - type: entity
+            entity: sensor.battery_state_of_charge
+            name: State of Charge (slow ~10 s)
+          - type: gauge
+            entity: sensor.battery_state_of_charge
+            name: SOC
+            unit: "%"
+            min: 0
+            max: 100
+          - type: entity
+            entity: sensor.battery_power
+            name: Battery Power (− = charging)
+          - type: entity
+            entity: sensor.battery_current
+            name: Battery Current (− = charging)
+          - type: entity
+            entity: sensor.battery_mode
+            name: Battery Mode
+      - type: grid
+        column_span: 1
+        cards:
+          - type: heading
+            heading: Grid
+            icon: mdi:power-plug
+          - type: entity
+            entity: sensor.meter_grid_exchange
+            name: Grid Exchange (sign pending SEMS cross-check)
+          - type: history-graph
+            title: Power flow history
+            hours_to_show: 1
+            entities:
+              - sensor.inverter_pv_power
+              - sensor.inverter_power
+              - sensor.battery_power
+              - sensor.meter_grid_exchange
