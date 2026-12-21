@@ -27,6 +27,8 @@ from custom_components.goodwe_eha.const import (
     SOC_ADDRESS,
 )
 
+from .test_sensor_platform_ticket4 import ALL_NEW_ENTITY_IDS
+
 BATTERY_MODEL = "GW9.0-BAT-D-G20"
 INVERTER_MODEL = "GW9.999K-EHA-G20"
 
@@ -40,6 +42,8 @@ INVERTER_POWER_ENTITY_ID = "sensor.inverter_power"
 WORK_MODE_ENTITY_ID = "sensor.inverter_work_mode"
 GRID_EXCHANGE_ENTITY_ID = "sensor.meter_grid_exchange"
 
+# The ticket-#2 entity set plus the ticket-#4 slow-tier telemetry
+# entities — the full set the config entry creates (no duplicates).
 ALL_ENTITY_IDS = [
     SOC_ENTITY_ID,
     BATTERY_POWER_ENTITY_ID,
@@ -49,6 +53,7 @@ ALL_ENTITY_IDS = [
     INVERTER_POWER_ENTITY_ID,
     WORK_MODE_ENTITY_ID,
     GRID_EXCHANGE_ENTITY_ID,
+    *ALL_NEW_ENTITY_IDS,
 ]
 
 
@@ -135,7 +140,8 @@ class TestDeviceAndEntityShape:
                 ident == (DOMAIN, device_key) for ident in device.identifiers
             ), f"{entity_id} is not on device {device_key}"
 
-        # No extra entities beyond the eight (no duplicates).
+        # No extra entities beyond the ticket-#2 eight plus the
+        # ticket-#4 telemetry set (no duplicates).
         entry_entities = [
             e.entity_id
             for e in ent_reg.entities.values()

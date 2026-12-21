@@ -161,13 +161,22 @@ class TestSlowTierCoordinator:
             await coord.async_shutdown()
 
     async def test_reads_soc_and_work_mode_exact_addresses(self, dongle, hass):
-        coord = GoodWeSlowCoordinator(hass, dongle.client(), config_entry=_entry(dongle))
+        """SOC + work mode keep their exact-address reads inside the
+        extended ticket #4 read plan: SOC rides the 37004..37008 BMS
+        block, work mode stays a 35187 single read."""
+        from custom_components.goodwe_eha.const import BMS_BLOCK_ADDRESS
+
+        coord = GoodWeSlowCoordinator(
+            hass, dongle.client(), config_entry=_entry(dongle)
+        )
         try:
             await coord.async_config_entry_first_refresh()
-            assert dongle.slave.received_requests == [
-                (DEFAULT_UNIT_ID, SOC_ADDRESS, 1),
-                (DEFAULT_UNIT_ID, WORK_MODE_ADDRESS, 1),
-            ]
+            addrs = {
+                (addr, count) for _unit, addr, count in
+                dongle.slave.received_requests
+            }
+            assert (BMS_BLOCK_ADDRESS, 5) in addrs  # 37004..37008 (SOC +3)
+            assert (WORK_MODE_ADDRESS, 1) in addrs
         finally:
             await coord.async_shutdown()
 

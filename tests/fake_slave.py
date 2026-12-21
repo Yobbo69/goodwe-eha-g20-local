@@ -27,6 +27,13 @@ _LOGGER = logging.getLogger(__name__)
 # Multi-register values are seeded as unsigned 16-bit words, high word
 # first (big-endian word order): e.g. battery power -504 W = 0xFFFF_FFE0
 # -> {35182: 0xFFFF, 35183: 0xFFE0}.
+#
+# Ticket #4 (2026-12-21): the seed also covers every address of the
+# extended slow-tier read plan so HA-level tests can set up against the
+# fake dongle. Field-verified values where the 2026-12-21 probe
+# recorded one; 0 where no observation was recorded (e.g. R-phase
+# current/power, BMS 37006) — zero keeps the exact-address blocks
+# readable without inventing observations.
 FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     37007: 49,  # BMS SOC % — ticket-#1 tracer bullet, re-tiered slow (ticket #2)
     37008: 100,  # BMS SOH %
@@ -42,6 +49,67 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     35139: 0x0000,  # grid exchange +33 W, high word (int32; sign pending)
     35140: 0x0021,  # grid exchange +33 W, low word
     47612: 1,  # TOU mode enable
+    # --- Ticket #4 slow-tier telemetry (field-verified 2026-12-21) ---
+    35001: 16384,  # rated power RAW (implausible as W)
+    35103: 896,  # PV1 voltage 89.6 V
+    35104: 43,  # PV1 current 4.3 A
+    35105: 0x0000,  # MPPT1 power 400 W, high word
+    35106: 0x0190,  # MPPT1 power 400 W, low word
+    35107: 3438,  # PV2 voltage 343.8 V
+    35108: 47,  # PV2 current 4.7 A
+    35109: 0x0000,  # MPPT2 power 1659 W, high word
+    35110: 0x067B,  # MPPT2 power 1659 W, low word
+    35111: 0x0000,  # PV3 voltage 0 (string 3 unused on this install)
+    35112: 0x0000,  # PV3 current 0
+    35113: 0x0000,  # MPPT3 power 543 W, high word
+    35114: 0x021F,  # MPPT3 power 543 W, low word
+    35115: 0x0000,  # PV4 voltage 0 (string 4 unused)
+    35116: 0x0000,  # PV4 current 0
+    35117: 0x0000,  # MPPT4 power 0 W, high word
+    35118: 0x0000,  # MPPT4 power 0 W, low word
+    35121: 2425,  # R phase voltage 242.5 V
+    35122: 0,  # R phase current — no observation recorded; 0
+    35123: 4997,  # R phase frequency 49.97 Hz
+    35124: 0x0000,  # R phase power — no observation recorded; 0
+    35125: 0x0000,
+    35126: 0x0000,  # S phase voltage 0 (single-phase install)
+    35127: 0x0000,  # S phase current 0
+    35128: 0x0000,  # S phase frequency 0
+    35129: 0x0000,  # S phase power 0
+    35130: 0x0000,
+    35131: 0x0000,  # T phase voltage 0
+    35132: 0x0000,  # T phase current 0
+    35133: 0x0000,  # T phase frequency 0
+    35134: 0x0000,  # T phase power 0
+    35135: 0x0000,
+    35169: 0x0000,  # backup load power RAW 891, high word
+    35170: 0x037B,  # backup load power RAW 891, low word
+    35171: 0x0000,  # total load power RAW 137, high word
+    35172: 0x0089,  # total load power RAW 137, low word
+    36015: 0x0000,  # energy sell 0.0, high word (float32; ANOMALY:
+    36016: 0x0000,  # observed 0.0 and NOT accumulating 2026-12-21)
+    36017: 0x0000,  # energy buy 0.0, high word (float32; same anomaly)
+    36018: 0x0000,
+    36019: 0x0000,  # meter power R 0 W, high word (int32)
+    36020: 0x0000,
+    36021: 0x0000,  # meter power S 0 W
+    36022: 0x0000,
+    36023: 0x0000,  # meter power T 0 W
+    36024: 0x0000,
+    36025: 0x0000,  # meter total power 79 W, high word (observed 0..79)
+    36026: 0x004F,
+    36052: 2440,  # meter voltage R 244.0 V
+    36053: 0x0000,  # meter voltage S 0
+    36054: 0x0000,  # meter voltage T 0
+    36055: 11,  # meter current R 1.1 A
+    36056: 0x0000,  # meter current S 0
+    36057: 0x0000,  # meter current T 0
+    37004: 471,  # BMS max charge current RAW (x0.1 plausible, unconfirmed)
+    37005: 489,  # BMS max discharge current RAW
+    37006: 0,  # reserved in the BMS block; no observation recorded
+    37076: 942,  # BMS rated capacity RAW (9.42 vs 94.2 kWh unresolved)
+    37080: 0xFFFF,  # BMS power RAW FFFFF996, high word
+    37081: 0xF996,  # BMS power RAW FFFFF996, low word
 }
 
 

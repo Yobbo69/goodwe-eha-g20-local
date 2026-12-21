@@ -29,7 +29,6 @@ from custom_components.goodwe_eha.const import (
     FAST_SCAN_INTERVAL,
     MAX_CONSECUTIVE_FAILURES,
     SOC_ADDRESS,
-    WORK_MODE_ADDRESS,
 )
 from custom_components.goodwe_eha.coordinator import (
     GoodWeEhaCoordinator,
@@ -115,21 +114,26 @@ async def dongle():
 
 
 async def test_soc_decodes_as_plain_integer_percent(dongle, hass):
-    """SOC at decimal address 37007 decodes to the seeded integer 49.
+    """SOC decodes to the seeded integer 49 (decimal address 37007).
 
-    Adapted for the ticket #2 amendment: SOC now rides the slow tier, so
-    one cycle reads two exact-address registers (SOC + work mode) — still
-    no block walks, no FC04.
+    Adapted for the ticket #4 read-plan extension: SOC now rides the
+    37004..37008 BMS block read (offset +3) alongside the rest of the
+    slow-tier telemetry — still exact-address FC03 batches only, no
+    block walks, no FC04.
     """
     coordinator = dongle.coordinator(hass)
     await coordinator.async_config_entry_first_refresh()
 
     assert coordinator.data["soc"] == 49
-    # Exact-address FC03 batches only — no block walks, no FC04.
-    assert dongle.slave.received_requests == [
-        (DEFAULT_UNIT_ID, SOC_ADDRESS, 1),
-        (DEFAULT_UNIT_ID, WORK_MODE_ADDRESS, 1),
-    ]
+    # Exact-address FC03 batches only — no block walks, no FC04. The
+    # BMS block (37004 x5) and the work-mode read (35187 x1) are both
+    # in the plan; the full plan is asserted in test_slow_tier_telemetry.
+    addrs = {
+        (addr, count)
+        for _unit, addr, count in dongle.slave.received_requests
+    }
+    assert (SOC_ADDRESS, 1) not in addrs  # no longer a standalone read
+    assert (37004, 5) in addrs  # BMS block carrying SOC at +3
     assert SOC_ADDRESS == 37007
 
 
