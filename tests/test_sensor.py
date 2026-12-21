@@ -10,9 +10,9 @@ a successful read.
 from __future__ import annotations
 
 import pytest
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from homeassistant.helpers import device_registry as dr
 from custom_components.goodwe_eha.const import (
     CONF_HOST,
     CONF_PORT,
@@ -60,7 +60,7 @@ async def test_battery_device_with_single_soc_sensor_appears(hass, dongle):
 
     dev_reg = dr.async_get(hass)
     device = dev_reg.async_get_device_by_identifier(
-        (DOMAIN, entry.entry_id), entry.entry_id
+        (DOMAIN, f"{entry.entry_id}_battery"), entry.entry_id
     )
     assert device is not None
     assert device.model == BATTERY_MODEL
@@ -111,6 +111,21 @@ async def test_soc_sensor_unavailable_after_three_failures_never_stale(hass, don
     await coordinator.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == "43"
+
+
+async def test_unload_entry_shuts_down_coordinator_and_closes_client(hass, dongle):
+    """Unloading shuts down the coordinator and closes the Modbus client."""
+    entry = await setup_entry(hass, dongle)
+    coordinator = entry.runtime_data
+    client = coordinator._client
+    assert client.connected is True
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not hasattr(entry, "runtime_data")
+    assert coordinator._shutdown_requested is True
+    assert client.connected is False
 
 
 async def test_entry_setup_fails_when_dongle_unreachable(hass):

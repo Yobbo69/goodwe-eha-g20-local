@@ -2,7 +2,7 @@
 
 A **local-only** Home Assistant custom integration for the GoodWe GW9.999K-EHA-G20 hybrid inverter and its battery, speaking Modbus TCP directly to the LAN dongle. No cloud, no SEMS API.
 
-> **Status: field-test phase.** The register map has been verified against the physical device (GoodWe "Third-Party EMS Protocol MODBUS" V1.1.1, decimal addresses, FC03). The fast-tier tracer bullet (Battery device + SOC sensor, ~2 s polling, fail-safe) is implemented and unit-tested; the HACS install loop is validated for packaging (see `docs/packaging-validation.md`) and is being field-tested on a real HA 2026.12 server (see `docs/field-test.md`). See `docs/adr/` for decisions and `GLOSSARY.md` for language.
+> **Status: field-test phase.** Live battery SOC over local Modbus TCP (FC03 decimal address `37007`), UI config flow with Modbus connectivity verification, fail-safe unavailable/backoff handling, and fake-slave tests are implemented and unit-tested on branch `integration`. The HACS install loop is validated for packaging (see `docs/packaging-validation.md`) and is being field-tested on a real HA 2026.12 server (see `docs/field-test.md`). Remaining telemetry registers are in progress. See `docs/adr/` for decisions and `GLOSSARY.md` for language.
 
 ## Scope
 
@@ -83,8 +83,11 @@ stable `v0.1.0` is the first release-gated version. See
 4. Add the integration exactly as in Path A steps 6–8.
 5. To update: repeat steps 1–3 with the new tag/commit, then restart.
 
-The manifest requires `pymodbus>=3.16.3`; Home Assistant installs manifest
-requirements into its own environment automatically on first setup.
+The manifest requires `pymodbus>=3.11.2`; Home Assistant installs manifest
+requirements into its own environment automatically on first setup. (HA
+2026.12 core pins `pymodbus==3.13.1` in its `package_constraints.txt`,
+which satisfies the floor — a floor above the core pin would fail to
+install.)
 
 ## Provenance
 
