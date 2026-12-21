@@ -1,9 +1,11 @@
 """Coordinator behaviour against the fake GoodWe dongle (fake-slave level).
 
-Covers: SOC decode (decimal address 37007, plain integer percent), exact-
-address FC03 read strategy, fast-tier cadence, and the fail-safe (3
-consecutive read failures -> unavailable + reconnect with backoff, stale
-values never served as fresh).
+Covers: SOC decode (decimal address 37007, plain integer percent — now on
+the slow tier per the ticket #2 amendment), exact-address FC03 read
+strategy, tier cadences, and the fail-safe (3 consecutive read failures
+-> unavailable + reconnect with backoff, stale values never served as
+fresh). The two-tier architecture (fast power flow ~2 s / slow SOC + work
+mode ~10 s) is covered in tests/test_tier_coordinators.py.
 """
 
 from __future__ import annotations
