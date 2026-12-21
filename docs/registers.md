@@ -28,7 +28,7 @@ Three FC03 batches per cycle: `35181 ×4`, `35137 ×4`, `35301 ×2`.
 
 ## Slow Tier (`goodwe_eha_slow`, default `10 s`)
 
-Ten FC03 batches per cycle: `35001 ×1`, `35103 ×16`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`.
+Nineteen FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`.
 
 ### Inverter — Status & Rated Power
 
@@ -117,3 +117,47 @@ Decoded with `uint16_scaled`.
 | `37008` | 1 | `U16 %` | `sensor.battery_state_of_health` | Validated `0..100 %`; out-of-range raises `GoodWeProtocolError`. Observed `100 %`. |
 | `37076` | 1 | `U16 ×0.1 kWh` | `sensor.battery_bms_rated_capacity_raw` | **RAW-ONLY.** Likely mislabelled: GW9.0-BAT-D-G20 datasheet is `9.0 kWh` nominal / `8.7 kWh` usable, and reading drifted between morning (`942`) and evening (`9420`). |
 | `37080` | 2 | `U32 W` | `sensor.battery_bms_power_raw` | **RAW-ONLY (shipped unsigned).** Morning saw words `0xFFFF_F996` (`4294965654` unsigned, `-1642` signed — note earlier vault text `-1610` was an arithmetic slip). Evening discharge probes saw `7210 → 7157 W` matching `35182` (`7314/7307 W`), suggesting `U32 W` positive = discharge; awaiting charging-window confirmation. |
+
+### Inverter — Config/Status (ticket #5, read-only)
+
+Read-only **sensors** of the EMS mode/limit config the app writes. v1 ships **no writable entity anywhere**; control levers are phase 2. Enum labels come from the mbmap rev 4 transcription (see Primary references); `enum_label()` renders `unknown (<code>)` for anything else, so a diverging firmware enum stays visible. Setpoints carry **no `state_class`** until field-confirmed as measurements (meter-energy precedent) — they stay out of LTS/Energy Dashboard.
+
+| Address | Regs | Official type | Entity ID | Observations & notes |
+|---:|---:|---|---|---|
+| `42000` | 1 | `U16` enum (EMS mode A) | `sensor.inverter_ems_mode_a` | Observed `1` = Auto (self-use). |
+| `42001` | 2 | `U32 W` (EMS power set A) | `sensor.inverter_ems_power_set_a` | Observed `0` W. |
+| `42003` | 1 | `U16` enum (export limit A enable) | `sensor.inverter_export_limit_enable_a` | Observed `1` = Enabled. |
+| `42004` | 2 | `S32 W` (export limit A) | `sensor.inverter_export_limit_a` | Observed `6000` W. |
+| `47000` | 1 | `U16` enum (work-mode setting) | `sensor.inverter_work_mode_setting` | Observed `0` = General (self-use). Distinct from the running work mode `35187`. |
+| `47505` | 1 | `U16` enum (EMS fallback mode) | `sensor.inverter_ems_fallback_mode` | Observed `10` = Keep last mode. |
+| `47509` | 1 | `U16` enum (export limit B enable) | `sensor.inverter_export_limit_enable_b` | Observed `1` = Enabled. |
+| `47510` | 1 | `S16 W` (export limit B) | `sensor.inverter_export_limit_b` | Observed `6000` W. Official map declares `S16`; signedness is a protocol fact (`int16_signed`), the W scale is taken as printed. |
+| `47511` | 1 | `U16` enum (EMS mode B) | `sensor.inverter_ems_mode_b` | Observed `1` = Auto (self-use). |
+| `47512` | 1 | `U16` (EMS power set B) | `sensor.inverter_ems_power_set_b` | Observed `0` W. |
+| `47545` | 1 | `U16` enum (fast-charge enable) | `sensor.inverter_fast_charge_enable` | Observed `0` = Disabled. |
+| `47546` | 1 | `U16 %` (fast-charge stop SOC) | `sensor.inverter_fast_charge_stop_soc` | Observed `100` %. |
+| `47612` | 1 | `U16` enum (TOU master switch) | `sensor.inverter_tou_master_switch` | Observed `1` = On. TOU time-group registers `47547+` are **not** exposed: per-installation semantics, app-reflection lag — read-back status only, if at all. |
+
+### Battery — Config/Status (ticket #5, read-only)
+
+| Address | Regs | Official type | Entity ID | Observations & notes |
+|---:|---:|---|---|---|
+| `45350` | 1 | Official `Ah` — suspect mislabel | `sensor.battery_capacity_config_raw` | **RAW-ONLY.** Same `942` as `37076`; raw drifted `942 → 9420` across the evening scan; `Ah` is implausible for a ~9 kWh pack (datasheet `9.0 kWh` nominal / `8.7 kWh` usable). Scale unresolved — raw-only rule. |
+| `45356` | 1 | `U16 %` (min SOC config) | `sensor.battery_min_soc_config` | Observed `5` %. |
+
+---
+
+## Diagnostic Tier (`goodwe_eha_diag`, ticket #5)
+
+Own coordinator (name `goodwe_eha_diag`) polling at the **slow-tier interval** (default `10 s`), with its **own failure budget** and its own serve-data slot. Undocumented-region drift can therefore never blank the fast/slow tiers or the config/status entities, and register-level exceptions never close the shared client.
+
+**Subset choice — why only 35 of the ~275 addresses.** The two undocumented regions (`48901–49014`, `60001–60255`) hold ~40 *moving* registers in the 2026-12-21 scan; the rest of the regions are dominated by addresses that held constant across all nine snapshots (a ~330-address static block). Exposing all 275 blindly would add wire traffic without information and bury the interesting ones. So the tier exposes **exactly the addresses that moved across the nine 2026-12-21 snapshots** (22 in `48901–49014`, 13 in `60001–60255`), read as contiguous exact-address FC03 runs. If the moving set changes in a later scan, `DIAGNOSTIC_ADDRESSES` in `const.py` is the single place to update.
+
+**Every entity is `EntityCategory.DIAGNOSTIC`, disabled by default, and named "Diagnostic {addr} (Undocumented)"** — raw `U16` value, no scale guessed (raw-only rule), note attribute marking the region undocumented and the 2026-12-21 movement (likely SEMS-internal telemetry). They must never appear in a default dashboard or automation until field-confirmed.
+
+| Region | Moving addresses (seeded sample) |
+|---|---|
+| `48901–49014` (22) | `48920` (860), `48921` (42), `48922` (3519), `48923` (38), `48924` (1101), `48925` (34), `48928` (3864), `48930` (2431), `48933` (97), `48936` (2426), `48939` (96), `48940` (2450), `48943` (70), `48946` (4), `48947` (3), `48949` (4166), `48979` (2165), `48980` (1611), `48981` (1501), `48982` (10000), `48983` (10000), `48985` (0) |
+| `60001–60255` (13) | `60072` (96), `60073` (96), `60080` (2426), `60084` (1546), `60086` (5000), `60088` (2099), `60090` (64307), `60092` (64537), `60095` (56392), `60103` (486), `60104` (504), `60106` (315), `60190` (0) |
+
+Seeds are placeholder samples from the scan; the values genuinely move (e.g. `48920` observed `822/886/825/824/860×2/823/899/859`, `48980` `1803/751/57024/57655/55537/1611/1501/1473/1334`). Entity IDs read `sensor.inverter_diagnostic_{addr}_undocumented` on the Inverter device.
