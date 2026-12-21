@@ -110,6 +110,26 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     37076: 942,  # BMS rated capacity RAW (9.42 vs 94.2 kWh unresolved)
     37080: 0xFFFF,  # BMS power RAW FFFFF996, high word
     37081: 0xF996,  # BMS power RAW FFFFF996, low word
+    # --- Ticket #5 config/status (field-observed 2026-12-21, vault
+    # Appendix A.2/A.4; types per the official EMS map transcriptions,
+    # see const.py citations). Read-only — the fake slave never answers
+    # writes, and v1 ships no writable entity. ---
+    42000: 1,  # EMS mode A (1 = Auto/self-use)
+    42001: 0x0000,  # EMS setpoint A 0 W, high word (uint32)
+    42002: 0x0000,  # EMS setpoint A 0 W, low word
+    42003: 1,  # export limit enable A (1 = Enabled)
+    42004: 0x0000,  # export limit A 6000 W, high word (int32)
+    42005: 0x1770,  # export limit A 6000 W, low word
+    47000: 0,  # work-mode setting (0 = General/self-use)
+    47505: 10,  # EMS fallback mode (10 = Keep last mode)
+    47509: 1,  # export limit enable B (1 = Enabled)
+    47510: 6000,  # export limit B 6000 W (int16)
+    47511: 1,  # EMS mode B (1 = Auto/self-use)
+    47512: 0,  # EMS setpoint B 0 W (uint16)
+    47545: 0,  # fast-charge enable (0 = Disabled)
+    47546: 100,  # fast-charge stop SOC 100 %
+    45350: 942,  # battery capacity config RAW (suspect mislabel, "Ah")
+    45356: 5,  # battery min-SOC config 5 %
 }
 
 
