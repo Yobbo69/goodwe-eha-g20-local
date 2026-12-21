@@ -54,8 +54,14 @@ async def setup_entry(hass, dongle) -> MockConfigEntry:
     return entry
 
 
-async def test_battery_device_with_single_soc_sensor_appears(hass, dongle):
-    """Setup creates a Battery device carrying exactly one SOC sensor."""
+async def test_battery_device_with_soc_sensor_appears(hass, dongle):
+    """Setup creates a Battery device carrying the SOC sensor.
+
+    Adapted for ticket #2: the entry now carries eight entities across
+    three devices (Battery/Inverter/Meter); the full shape is asserted in
+    tests/test_sensor_platform.py. This test keeps the ticket-#1 identity
+    checks: the Battery device and the single SOC entity.
+    """
     entry = await setup_entry(hass, dongle)
 
     dev_reg = dr.async_get(hass)
@@ -73,28 +79,34 @@ async def test_battery_device_with_single_soc_sensor_appears(hass, dongle):
     assert state.attributes["unit_of_measurement"] == "%"
     assert state.attributes["device_class"] == "battery"
 
-    # Exactly one entity on the entry (tracer-bullet scope: SOC only).
+    # Exactly one SOC entity on the entry (re-tiered to slow, not duplicated).
     from homeassistant.helpers import entity_registry as er
 
     ent_reg = er.async_get(hass)
-    entry_entities = [
+    soc_entities = [
         e.entity_id
         for e in ent_reg.entities.values()
-        if e.config_entry_id == entry.entry_id
+        if e.config_entry_id == entry.entry_id and "state_of_charge" in e.entity_id
     ]
-    assert entry_entities == [ENTITY_ID]
+    assert soc_entities == [ENTITY_ID]
 
 
 async def test_soc_sensor_unavailable_after_three_failures_never_stale(hass, dongle):
-    """3 consecutive read failures -> entity unavailable; last value is not
-    served as fresh; a successful read restores it."""
+    """3 consecutive slow-tier read failures -> entity unavailable; last
+    value is not served as fresh; a successful read restores it.
+
+    Adapted for ticket #2: SOC rides the slow tier, and the fail-safe is
+    per tier — the failure is injected on the slow tier only (SOC register
+    removed so its exact-address read answers EXC2) while the fast tier
+    keeps working.
+    """
     entry = await setup_entry(hass, dongle)
-    coordinator = entry.runtime_data
+    runtime = entry.runtime_data
     assert hass.states.get(ENTITY_ID).state == "49"
 
-    dongle.slave.mode = "silent"
+    dongle.slave.registers.pop(SOC_ADDRESS, None)
     for i in range(MAX_CONSECUTIVE_FAILURES):
-        await coordinator.async_refresh()
+        await runtime.slow.async_refresh()
         await hass.async_block_till_done()
         if i < MAX_CONSECUTIVE_FAILURES - 1:
             # Within the failure budget the last value still stands.
@@ -104,27 +116,30 @@ async def test_soc_sensor_unavailable_after_three_failures_never_stale(hass, don
     assert state.state == "unavailable", (
         "stale SOC must never be served as fresh after the failure budget"
     )
+    # Per-tier fail-safe: the fast tier is untouched.
+    assert runtime.fast.is_available is True
 
     # Recovery: dongle answers again with a new value.
-    dongle.slave.mode = "ok"
     dongle.slave.registers[SOC_ADDRESS] = 43
-    await coordinator.async_refresh()
+    await runtime.slow.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == "43"
 
 
-async def test_unload_entry_shuts_down_coordinator_and_closes_client(hass, dongle):
-    """Unloading shuts down the coordinator and closes the Modbus client."""
+async def test_unload_entry_shuts_down_coordinators_and_closes_client(hass, dongle):
+    """Unloading shuts down BOTH tier coordinators and closes the shared
+    Modbus client. Adapted for the ticket-#2 runtime-data holder."""
     entry = await setup_entry(hass, dongle)
-    coordinator = entry.runtime_data
-    client = coordinator._client
+    runtime = entry.runtime_data
+    client = runtime.client
     assert client.connected is True
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
     assert not hasattr(entry, "runtime_data")
-    assert coordinator._shutdown_requested is True
+    assert runtime.fast._shutdown_requested is True
+    assert runtime.slow._shutdown_requested is True
     assert client.connected is False
 
 
