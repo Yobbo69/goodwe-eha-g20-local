@@ -148,10 +148,10 @@ Checks (each one is a pass/fail item):
 
 ## 4. Runtime checks
 
-- [ ] **4.1 Entity shape (ticket #2 amended):** the entry carries **three
+- [ ] **4.1 Entity shape (ticket #2 amended + ticket #4 telemetry):** the entry carries **three
       devices** — **Battery** (manufacturer GoodWe, model
       **GW9.0-BAT-D-G20**), **Inverter** (model **GW9.999K-EHA-G20**) and
-      **Meter** (manufacturer GoodWe) — with eight entities:
+      **Meter** (manufacturer GoodWe). Ticket #2's eight entities:
       - Battery: `sensor.battery_state_of_charge` (unit `%`, device class
         battery — slow tier ~10 s), `sensor.battery_power` (W, device class
         power, negative = charge), `sensor.battery_current` (A, device
@@ -162,6 +162,10 @@ Checks (each one is a pass/fail item):
       - Meter: `sensor.meter_grid_exchange` (W; **sign convention pending
         cross-check** against the SEMS app — note the observed direction
         when charging/discharging).
+      Ticket #4 adds **44 telemetry entities** (§4.5): PV strings + MPPT
+      powers, per-phase V/I/freq/power, rated power + load powers (raw),
+      meter energy/power/V/I, BMS SOH + raw detail — on the same three
+      devices.
 - [ ] **4.2 Cadence (two tiers):** the fast tier polls every 2 s
       (`FAST_SCAN_INTERVAL = 2`), the slow tier every 10 s
       (`SLOW_SCAN_INTERVAL = 10`, independently configurable). Observe:
@@ -210,6 +214,45 @@ Checks (each one is a pass/fail item):
       and the entities to return to available with fresh values within
       one backoff window (≤60 s); the last *stale* value is never served
       as fresh while unavailable (`serveable_data` is None per tier).
+- [ ] **4.5 Ticket #4 telemetry (44 new entities, all slow tier ~10 s):**
+      - *PV strings:* `sensor.inverter_pv1_voltage`/`_pv1_current` …
+        `pv4`. Reference observation (2026-12-21): string 1 ≈ **89.6 V /
+        4.3 A**, string 2 ≈ **343.8 V / 4.7 A**, strings 3/4 unused (0).
+        MPPT powers `sensor.inverter_mppt1_power` …`mppt4_power`
+        (uint32 W): observed **400 / 1659 / 543 / 0 W**; they should
+        sum to roughly `sensor.inverter_pv_power` (2435–2446 W observed).
+      - *Per-phase:* `sensor.inverter_phase_r_voltage` ≈ **242.5 V**,
+        `phase_r_frequency` ≈ **49.97 Hz**; this installation is
+        single-phase — **S/T entities exist and read 0**; if S/T ever
+        show non-zero values on this install, that is a decode bug.
+      - *Meter:* `sensor.meter_power_total` observed **0–79 W**;
+        `sensor.meter_voltage_r` ≈ **244.0 V**, `meter_current_r` ≈
+        **1.1 A**; S/T zero (single-phase).
+      - *Energy-totals anomaly watch:* `sensor.meter_energy_sell` /
+        `meter_energy_buy` were observed **0.0 / 0.0 and NOT
+        accumulating** on 2026-12-21. Watch them over the soak (§6): if
+        they stay 0.0 while real energy flows (compare against the SEMS
+        app's daily yield/import-export figures), the meter totals are
+        not being populated by the firmware — a device-side anomaly,
+        not a decode bug (the decode follows the official float32 type).
+        Record the outcome; do not "fix" the decode.
+      - *Raw-only entities (no unit, no device class — plain integers):*
+        `sensor.inverter_rated_power_raw` (observed **16384**),
+        `sensor.inverter_load_backup_power_raw` (**891**),
+        `sensor.inverter_load_total_power_raw` (**137**),
+        `sensor.battery_bms_max_charge_current_raw` (**471**),
+        `sensor.battery_bms_max_discharge_current_raw` (**489**),
+        `sensor.battery_bms_rated_capacity_raw` (**942**),
+        `sensor.battery_bms_power_raw` (**4294965654** = words
+        FFFFF996 as unsigned). Cross-check each against the SEMS app
+        where a comparable figure exists (battery max current, capacity,
+        house load); record which plausible scale (if any) matches —
+        that is what promotes a raw entity to a scaled one later.
+      - *BMS SOH:* `sensor.battery_state_of_health` = **100 %**
+        (plain integer percent).
+      - *Fail-safe coverage:* the §4.4 unplug test now also makes all 44
+        telemetry entities unavailable (they ride the same slow-tier
+        failure budget); the fast-tier entities must be unaffected.
 
 ## 5. Plausibility ranges
 
@@ -338,7 +381,7 @@ into `/config/custom_components/`, restart HA):
 | 1 | Custom repository added | |
 | 2 | Files installed | |
 | 3.1–3.4 | Config-flow checks | |
-| 4.1–4.4 | Runtime checks | |
+| 4.1–4.5 | Runtime checks | |
 | 5 | Plausibility ranges | |
 | 6 | Multi-hour soak | |
 | 7 | Update path (HACS) | |
