@@ -77,6 +77,17 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     del enable_custom_integrations
 
 
+@pytest.fixture
+async def dongle():
+    """Shared fake GoodWe Modbus TCP dongle fixture."""
+    from .helpers import Dongle
+
+    d = Dongle()
+    await d.start()
+    yield d
+    await d.close()
+
+
 def pytest_configure() -> None:
     """Swap PHACC's blanket socket disable for a loopback-only variant.
 

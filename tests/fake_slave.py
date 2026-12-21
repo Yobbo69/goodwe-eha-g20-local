@@ -25,8 +25,8 @@ _LOGGER = logging.getLogger(__name__)
 # Seed values field-verified on the physical device (2026-12-21,
 # GoodWe "Third-Party EMS Protocol MODBUS" V1.1.1 decimal addresses).
 # Multi-register values are seeded as unsigned 16-bit words, high word
-# first (big-endian word order): e.g. battery power -504 W = 0xFFFF_FFE0
-# -> {35182: 0xFFFF, 35183: 0xFFE0}.
+# first (big-endian word order): e.g. battery power -504 W = 0xFFFF_FE08
+# -> {35182: 0xFFFF, 35183: 0xFE08}.
 #
 # Ticket #4 (2026-12-21): the seed also covers every address of the
 # extended slow-tier read plan so HA-level tests can set up against the
