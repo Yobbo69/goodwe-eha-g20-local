@@ -51,6 +51,18 @@ def uint32(registers: list[int]) -> int:
     return (registers[0] << 16) | registers[1]
 
 
+def uint16(registers: list[int]) -> int:
+    """Decode a single unsigned 16-bit register, no scaling.
+
+    Used for the ticket #5 config registers whose official type and
+    scale 1 are confirmed map facts (47512 EMS setpoint B, 47546 fast-
+    charge stop SOC, 45356 min-SOC config). Distinct from
+    :func:`raw_value`, which documents an UNRESOLVED scale/meaning.
+    """
+    _check_words(registers, 1)
+    return registers[0]
+
+
 def uint16_scaled(registers: list[int], scale: float) -> float:
     """Decode a single unsigned 16-bit register and apply a scale factor.
 
@@ -72,6 +84,19 @@ def int16_scaled(registers: list[int], scale: float) -> float:
     if raw >= 0x8000:
         raw -= 0x1_0000
     return raw * scale
+
+
+def int16_signed(registers: list[int]) -> int:
+    """Decode a single signed 16-bit register, no scaling (two's complement).
+
+    Used for the signed export-limit value B (47510, S16 W): the official
+    map declares it signed, so a negative limit must decode negative.
+    """
+    _check_words(registers, 1)
+    raw = registers[0]
+    if raw >= 0x8000:
+        raw -= 0x1_0000
+    return raw
 
 
 def int32_scaled(registers: list[int], scale: float) -> float:
