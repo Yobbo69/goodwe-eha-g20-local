@@ -82,6 +82,10 @@ Design decisions are recorded in [`docs/adr/`](docs/adr/), domain language in [`
 
 Register addresses and encodings were field-verified on the target device against GoodWe's official *Third-Party EMS Protocol MODBUS* V1.1.1 and *Modbus Protocol Hybrid* V1.2 documents. Community transcriptions consulted: [voltrus.id](https://voltrus.id/registers/goodwe/hybrid-inverter-ems) (CC BY 4.0) and mbmap.nobrega.me.
 
+## AI-assisted development
+
+This integration was built with substantial AI assistance: AI agents pair-programmed the code, tests, documentation and register-map analysis throughout its development. The owner directed the work, made every design decision, and performed all field verification on real hardware. The honesty-engineering policy above applies to AI-generated content without exception — any register scale, enum mapping or behaviour that could not be field-verified ships as a raw value with its uncertainty documented, never as a confident guess. (The project logo is owner-designed; AI-generated design explorations made during its creation are recorded with model and licence provenance in a companion asset ledger.)
+
 ## Contributing
 
 Bug reports, firmware-revision data points and scale cross-checks are all welcome as [issues](https://github.com/Yobbo69/goodwe-eha-g20-local/issues). Tests run on Windows and Linux (231 passing at the time of writing) via `python run_tests.py`; CI gates every push.
