@@ -4,6 +4,12 @@ pymodbus owns MBAP transaction-id matching, timeouts and reconnection — we
 never hand-roll a socket client. Read *strategy* stays ours: exact-address
 FC03 batches only. FC04 is dead on this firmware and block walks mislead
 (0xFFFF fills / EXC2), so nothing here ever walks a block.
+
+Writes (ticket #15, opt-in control path) use FC16 single-register only —
+the field-proven lever write (FC06 is rejected on the type-byte registers;
+FC16 qty=1 is accepted and takes effect in seconds, ticket #14). Policy
+around writes (whitelist, cooldown, budget, verify) lives in control.py,
+not here: this module stays a thin transport.
 """
 
 from __future__ import annotations
@@ -46,7 +52,7 @@ class GoodWeProtocolError(GoodWeModbusError):
 
 
 class GoodWeModbusClient:
-    """Thin async wrapper: connect, exact-address FC03 reads, close."""
+    """Thin async wrapper: connect, exact-address FC03 reads, FC16 writes, close."""
 
     def __init__(
         self,
@@ -147,3 +153,39 @@ class GoodWeModbusClient:
                     f"FC03 read @{address}x{count} returned {len(registers)} registers"
                 )
             return registers
+
+    async def write_register(self, address: int, value: int) -> None:
+        """Write one U16 holding register via FC16 (write-single-register).
+
+        FC16 with quantity=1 is the field-proven write path on this
+        firmware: FC06 is rejected on the type-byte registers (vault A.5,
+        ticket #14) while FC16 qty=1 is accepted and takes effect in
+        seconds. Raises GoodWeTransportError on connection/timeout failures
+        and GoodWeProtocolError on Modbus exception responses (the shared
+        TCP stream stays healthy for the read tiers either way). Never uses
+        any other function code.
+        """
+        if not 0 <= value <= 0xFFFF:
+            raise GoodWeModbusError(f"register value out of U16 range: {value}")
+        async with self._lock:
+            client = self._client
+            if client is None or not client.connected:
+                if not await self._connect_unlocked():
+                    raise GoodWeTransportError(
+                        f"could not connect to dongle at {self._host}:{self._port}"
+                    )
+                client = self._client
+            if client is None:  # pragma: no cover — _connect_unlocked creates one
+                raise GoodWeTransportError("no modbus client")
+            try:
+                response = await client.write_registers(
+                    address, [value], device_id=self._unit_id
+                )
+            except Exception as err:
+                raise GoodWeTransportError(
+                    f"FC16 write @{address}={value:#06x} failed: {err}"
+                ) from err
+            if response.isError():
+                raise GoodWeProtocolError(
+                    f"FC16 write @{address}={value:#06x} error: {response}"
+                )

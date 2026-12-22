@@ -12,11 +12,12 @@
       },
       "reconfigure": {
         "title": "Reconfigure GoodWe EHA G20",
-        "description": "Update the dongle connection details without losing entity history.",
+        "description": "Update the dongle connection details or the control opt-in without losing entity history.",
         "data": {
           "host": "Dongle IP address",
           "port": "Modbus TCP port",
-          "unit_id": "Modbus unit id"
+          "unit_id": "Modbus unit id",
+          "enable_control": "Enable control (guarded writes to the inverter; default off)"
         }
       }
     },
