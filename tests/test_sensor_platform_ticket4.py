@@ -23,6 +23,7 @@ from homeassistant.helpers import entity_registry as er
 from custom_components.goodwe_eha.const import DOMAIN, MAX_CONSECUTIVE_FAILURES
 
 from .helpers import setup_entry
+from .test_tou_sensors import TOU_ENTITY_IDS
 
 NEW_ENTITIES: list[tuple[str, str, str]] = [
     ("sensor.inverter_pv1_voltage", "inverter", "pv1_voltage"),
@@ -111,8 +112,12 @@ class TestNewEntityShape:
             if e.config_entry_id == entry.entry_id
         )
         # 8 original + 44 ticket #4 + 50 ticket #5 (15 config/status +
-        # 35 undocumented diagnostic; see test_sensor_platform_ticket5).
-        assert len(entry_entities) == 8 + len(ALL_NEW_ENTITY_IDS) + 50
+        # 35 undocumented diagnostic; see test_sensor_platform_ticket5)
+        # + 4 ticket #16 (2 raw config + 2 configured TOU group summary
+        # sensors; see test_tou_sensors).
+        assert len(entry_entities) == (
+            8 + len(ALL_NEW_ENTITY_IDS) + 50 + len(TOU_ENTITY_IDS)
+        )
         assert len(set(entry_entities)) == len(entry_entities)
 
 

@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -85,6 +85,7 @@ from .const import (
     LOAD_BLOCK_ADDRESS,
     LOAD_BLOCK_COUNT,
     MAX_CONSECUTIVE_FAILURES,
+    MAX_GRID_CHARGE_POWER_ADDRESS,
     METER_BLOCK_ADDRESS,
     METER_BLOCK_COUNT,
     METER_ENERGY_BUY_ADDRESS,
@@ -106,6 +107,7 @@ from .const import (
     MPPT3_POWER_ADDRESS,
     MPPT4_POWER_ADDRESS,
     ON_OFF,
+    PARALLEL_STRONG_CHARGE_ADDRESS,
     PER_PHASE_BLOCK_ADDRESS,
     PER_PHASE_BLOCK_COUNT,
     PV1_CURRENT_ADDRESS,
@@ -137,6 +139,8 @@ from .const import (
     S_PHASE_POWER_ADDRESS,
     S_PHASE_VOLTAGE_ADDRESS,
     TOU_MASTER_SWITCH_ADDRESS,
+    TOU_SLOT_TABLE_ADDRESS,
+    TOU_TABLE_READ_COUNT,
     TOTAL_LOAD_POWER_ADDRESS,
     T_PHASE_CURRENT_ADDRESS,
     T_PHASE_FREQUENCY_ADDRESS,
@@ -165,6 +169,11 @@ from .modbus import (
     GoodWeProtocolError,
     GoodWeTransportError,
 )
+from .tou import decode_slot_table
+
+if TYPE_CHECKING:  # pragma: no cover — cycle-free: sensor/watchdog import coordinator, never the reverse
+    from .sensor import TouSensorManager
+    from .watchdog import TouWatchdogBridge
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -242,6 +251,12 @@ DATA_KEY_EMS_POWER_SET_B = "ems_power_set_b"
 DATA_KEY_FAST_CHARGE_ENABLE = "fast_charge_enable"
 DATA_KEY_FAST_CHARGE_STOP_SOC = "fast_charge_stop_soc"
 DATA_KEY_TOU_MASTER_SWITCH = "tou_master_switch"
+# Ticket #16 read-back: the decoded 8-group TOU slot table plus the two
+# raw-only config registers (47606/47616 — per-mille scale claimed by
+# sources but never field-cross-checked; GLOSSARY raw-only rule).
+DATA_KEY_TOU_SLOTS = "tou_slots"
+DATA_KEY_MAX_GRID_CHARGE_POWER_RAW = "max_grid_charge_power_raw"
+DATA_KEY_PARALLEL_STRONG_CHARGE_RAW = "parallel_strong_charge_raw"
 DATA_KEY_BATTERY_CAPACITY_CONFIG_RAW = "battery_capacity_config_raw"
 DATA_KEY_BATTERY_MIN_SOC_CONFIG = "battery_min_soc_config"
 
@@ -464,6 +479,10 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
       * 47612 x1   — TOU master switch (enum)
       * 45350 x1   — battery capacity config (RAW-ONLY)
       * 45356 x1   — battery min-SOC config (uint16 %)
+      * 47547 x48  — TOU slot table, 8 groups x 6 (ticket #16 read-back;
+                     decoded to SlotGroup list — summary sensors + watchdog)
+      * 47606 x1   — max grid-charge power (RAW-ONLY, ticket #16)
+      * 47616 x1   — parallel strong-charge (RAW-ONLY, ticket #16)
 
     SOC validation is unchanged: an out-of-range SOC (e.g. the 0xFFFF
     fill sentinel) raises GoodWeModbusError and spends the tier's
@@ -548,6 +567,21 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         min_soc_cfg = await self._client.read_holding_registers(
             BATTERY_MIN_SOC_CONFIG_ADDRESS, 1
         )  # 45356 min-SOC config
+
+        # Ticket #16 read-back batches — unconditional, exact addresses:
+        # the FULL 8-group TOU slot table (the summary sensors and the
+        # discovery watchdog consume it) plus the two raw-only config
+        # registers 47606/47616 (per-mille scale never field-cross-
+        # checked; GLOSSARY raw-only rule — ship raw integers).
+        tou_table = await self._client.read_holding_registers(
+            TOU_SLOT_TABLE_ADDRESS, TOU_TABLE_READ_COUNT
+        )  # 47547 x48: groups 1-8, six registers each
+        max_grid_charge = await self._client.read_holding_registers(
+            MAX_GRID_CHARGE_POWER_ADDRESS, 1
+        )  # 47606 max grid-charge power (RAW-ONLY)
+        parallel_strong = await self._client.read_holding_registers(
+            PARALLEL_STRONG_CHARGE_ADDRESS, 1
+        )  # 47616 parallel strong-charge (RAW-ONLY)
 
         def off(addr: int, block_addr: int) -> int:
             """Offset of `addr` within the block starting at block_addr."""
@@ -762,6 +796,14 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             ),
             DATA_KEY_FAST_CHARGE_STOP_SOC: uint16(fast_charge[1:2]),
             DATA_KEY_TOU_MASTER_SWITCH: enum_label(tou[0], ON_OFF),
+            # Ticket #16 read-back: the decoded slot table + raw-only
+            # config registers. A wrong-size table raises ValueError and
+            # spends the tier's failure budget like any other protocol
+            # error (the client guarantees exact payload lengths, so
+            # this is defence-in-depth, not an expected path).
+            DATA_KEY_TOU_SLOTS: decode_slot_table(tou_table),
+            DATA_KEY_MAX_GRID_CHARGE_POWER_RAW: raw_value(max_grid_charge),
+            DATA_KEY_PARALLEL_STRONG_CHARGE_RAW: raw_value(parallel_strong),
             # RAW-ONLY: the "Ah" label is suspect (same 942 as 37076,
             # raw drifted 942->9420, "Ah" absurd for a ~9 kWh pack) —
             # GLOSSARY raw-only rule, scale unresolved.
@@ -845,11 +887,24 @@ class GoodWeEhaRuntimeData:
     diagnostic: GoodWeDiagnosticCoordinator
     control: ControlWritePath | None = None
     slot_poller: SlotTablePoller | None = None
+    # Ticket #16: the discovery watchdog bridge (events + persistent
+    # notifications for slot-table changes). Exists only under the
+    # control opt-in, like ``control``/``slot_poller``; the summary
+    # sensors themselves are unconditional read-back (sensor.py).
+    tou_bridge: TouWatchdogBridge | None = None
+    # Ticket #16: the summary-sensor manager, created by the sensor
+    # platform at setup. Kept on the runtime data so entry shutdown can
+    # unsubscribe its slow-tier listener (platforms unload first).
+    tou_sensor_manager: TouSensorManager | None = None
 
     async def async_shutdown(self) -> None:
         """Stop all tiers, the slot poller, and close the shared transport."""
         if self.slot_poller is not None:
             await self.slot_poller.async_stop()
+        if self.tou_sensor_manager is not None:
+            await self.tou_sensor_manager.async_stop()
+        if self.tou_bridge is not None:
+            await self.tou_bridge.async_stop()
         await self.fast.async_shutdown()
         await self.slow.async_shutdown()
         await self.diagnostic.async_shutdown()

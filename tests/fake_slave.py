@@ -155,7 +155,7 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     47552: 0x1FFF,  # g1 months mask
     47553: 0x0B01,  # g2 window start 11:01
     47554: 0x0F3B,  # g2 window end 15:59
-    47555: 0xF97F,  # g2 type byte ON, week bits all-days
+    47555: 0x067F,  # g2 type byte OFF (vault A.4: 0x06 at rest), week bits all-days
     47556: 0xFC18,  # g2 p1: -100.0 % charge (S16, 0.1 % scale)
     47557: 0x0064,  # g2 p2: charge target 100 %
     47558: 0x0FFF,  # g2 months mask
@@ -203,6 +203,16 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     60106: 315,
     60190: 0,
 }
+
+# Ticket #16: the slow tier reads the FULL 48-register TOU table
+# (47547-47594) plus the two raw config registers. Empty groups 3-8 are
+# seeded with explicit zeros — the real device answers unknown addresses
+# EXC2, and "absent" vs "zero" must differ on the fake slave. 47606/47616:
+# observed single-state (0 / 500); RAW-ONLY per the ticket #16 kill
+# criteria (per-mille scale claimed by sources, never field-cross-checked).
+FIELD_VERIFIED_REGISTERS.update({addr: 0 for addr in range(47559, 47595)})
+FIELD_VERIFIED_REGISTERS[47606] = 0
+FIELD_VERIFIED_REGISTERS[47616] = 500
 
 
 class FakeGoodWeSlave:

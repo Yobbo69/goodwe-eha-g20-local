@@ -37,6 +37,7 @@ from __future__ import annotations
 import logging
 
 from homeassistant.const import Platform
+from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
@@ -52,6 +53,7 @@ from .const import (
     SLOW_SCAN_INTERVAL,
 )
 from .control import ControlWritePath, SlotTablePoller
+from .watchdog import TouWatchdogBridge
 from .coordinator import (
     GoodWeDiagnosticCoordinator,
     GoodWeEhaConfigEntry,
@@ -71,6 +73,25 @@ def _control_enabled(entry: GoodWeEhaConfigEntry) -> bool:
     return bool(entry.data.get(CONF_ENABLE_CONTROL, False))
 
 
+def _make_tou_notify(hass: HomeAssistant):
+    """Persistent-notification sink for the #16 watchdog (ticket #16).
+
+    A stable notification id keeps the tray tidy: a second cleared-group
+    notification replaces the first (the event bus carries full history
+    for automation consumers).
+    """
+
+    async def _notify(message: str) -> None:
+        persistent_notification.async_create(
+            hass,
+            message,
+            title="GoodWe EHA G20",
+            notification_id="goodwe_eha_tou_group_cleared",
+        )
+
+    return _notify
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) -> bool:
     """Set up GoodWe EHA G20 from a config entry."""
     fast_interval = entry.options.get(CONF_FAST_SCAN_INTERVAL, FAST_SCAN_INTERVAL)
@@ -86,9 +107,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
     # attach through the same runtime data.
     control: ControlWritePath | None = None
     slot_poller: SlotTablePoller | None = None
+    tou_bridge: TouWatchdogBridge | None = None
+    slow = GoodWeSlowCoordinator(
+        hass,
+        client,
+        config_entry=entry,
+        scan_interval=slow_interval,
+        owns_client=False,
+    )
     if _control_enabled(entry):
         control = ControlWritePath(client)
         slot_poller = SlotTablePoller(client)
+        # Ticket #16: the discovery watchdog rides the SLOW TIER (the
+        # existing poller) rather than #15's 60 s/12-register hook — see
+        # the split note in watchdog.py. The summary sensors are
+        # unconditional read-back (sensor.py); the gated part is the
+        # event + notification dispatch wired here.
+        tou_bridge = TouWatchdogBridge(
+            hass, slow, notify=_make_tou_notify(hass)
+        )
     runtime = GoodWeEhaRuntimeData(
         client=client,
         fast=GoodWeFastCoordinator(
@@ -98,13 +135,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
             scan_interval=fast_interval,
             owns_client=False,
         ),
-        slow=GoodWeSlowCoordinator(
-            hass,
-            client,
-            config_entry=entry,
-            scan_interval=slow_interval,
-            owns_client=False,
-        ),
+        slow=slow,
         diagnostic=GoodWeDiagnosticCoordinator(
             hass,
             client,
@@ -114,6 +145,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
         ),
         control=control,
         slot_poller=slot_poller,
+        tou_bridge=tou_bridge,
     )
     entry.runtime_data = runtime
 
@@ -166,9 +198,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
         raise
 
     if slot_poller is not None:
-        # Slot-table readback hook (ticket #15) runs only under the opt-in;
-        # the watchdog that reacts to its snapshots is ticket #16.
+        # Slot-table readback hook (ticket #15) runs only under the
+        # opt-in; #16's watchdog rides the slow tier instead (split note
+        # in watchdog.py) and starts below.
         slot_poller.async_start()
+    if tou_bridge is not None:
+        # Ticket #16: subscribe before platform setup so the baseline
+        # seeds from the first-refresh data (no event burst for slots
+        # that were already configured).
+        tou_bridge.async_start()
 
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

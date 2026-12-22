@@ -30,6 +30,7 @@ from custom_components.goodwe_eha.const import (
 
 from .helpers import json_loads_strings, setup_entry
 from .test_sensor_platform_ticket4 import ALL_NEW_ENTITY_IDS
+from .test_tou_sensors import TOU_ENTITY_IDS
 
 # (entity_id, role, key) for the 15 ticket #5 config/status sensors.
 CONFIG_ENTITIES: list[tuple[str, str, str]] = [
@@ -284,7 +285,7 @@ class TestDiagnosticEntities:
 
 
 class TestTicket5EntityShapeTotals:
-    """The full entity set: 8 original + 44 ticket #4 + 50 ticket #5."""
+    """The full entity set: 8 original + 44 #4 + 50 #5 + 4 #16."""
 
     async def test_total_entity_count(self, hass, dongle):
         entry = await setup_entry(hass, dongle)
@@ -294,5 +295,9 @@ class TestTicket5EntityShapeTotals:
             for e in ent_reg.entities.values()
             if e.config_entry_id == entry.entry_id
         )
-        assert len(entry_entities) == 8 + len(ALL_NEW_ENTITY_IDS) + 50
+        # + 4 ticket #16: 2 raw config (47606/47616) + 2 configured TOU
+        # group summary sensors (see test_tou_sensors).
+        assert len(entry_entities) == (
+            8 + len(ALL_NEW_ENTITY_IDS) + 50 + len(TOU_ENTITY_IDS)
+        )
         assert len(set(entry_entities)) == len(entry_entities)
