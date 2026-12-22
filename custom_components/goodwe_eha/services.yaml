@@ -1,0 +1,29 @@
+set_tou_group:
+  description: >-
+    Arm or disarm a TOU time group's lever (its type byte) through the
+    guarded write path. The enabled/disabled word is derived from the
+    library encoding and the group's week bits are preserved. Arming
+    arms the slot — the window still gates activation, so automations
+    may pre-arm safely. Rejections (no loaded entry, control not
+    enabled, group not configured, whitelist, cooldown, daily write
+    budget) and failures surface as a persistent notification; on
+    success the lever switch state (read-back) is the feedback.
+  fields:
+    group:
+      description: >-
+        The time group number (1-8) whose lever to set. Groups with no
+        configured window are rejected with a notification.
+      required: true
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 8
+    enabled:
+      description: >-
+        true arms the slot (enabled type byte), false disarms it
+        (disabled type byte).
+      required: true
+      example: true
+      selector:
+        boolean:

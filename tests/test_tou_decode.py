@@ -227,3 +227,70 @@ class TestStructureKeyAndPayload:
         g1 = SlotGroup(number=1, registers=tuple(G1_REGS))
         with pytest.raises(AttributeError):
             g1.number = 2  # type: ignore[misc]
+
+
+class TestTypeByteEncoding:
+    """Ticket #17: the library type-byte encoding — never hardcode 0xF9.
+
+    Encoding (vault A.4 / 2026-12-22 grilling): disabled = raw type,
+    enabled = 255 - type (this unit: type 6 -> ON 0xF9 / OFF 0x06; the
+    library treats 6 and -7 as the same schedule type). Derivation:
+    high byte <= 0x7F -> OFF with type = high; > 0x7F -> ON with
+    type = 255 - high. The lever writes (#17 switches/service) must
+    preserve the week bits and derive both words from this rule.
+    """
+
+    @staticmethod
+    def _group(mode_word: int, number: int = 1) -> SlotGroup:
+        """A group with the given mode word and otherwise-neutral regs."""
+        return SlotGroup(
+            number=number,
+            registers=(0x121F, 0x1500, mode_word, 0x0352, 0x0028, 0x1FFF),
+        )
+
+    def test_off_seed_derives_type_and_both_words(self):
+        g2 = SlotGroup(number=2, registers=tuple(G2_REGS))  # mode 0x067F
+        assert g2.armed is False
+        assert g2.schedule_type == 6
+        assert g2.on_word == 0xF97F
+        assert g2.off_word == 0x067F
+
+    def test_on_seed_derives_type_and_both_words(self):
+        g1 = SlotGroup(number=1, registers=tuple(G1_REGS))  # mode 0xF97F
+        assert g1.armed is True
+        assert g1.schedule_type == 6
+        assert g1.off_word == 0x067F
+        assert g1.on_word == 0xF97F
+
+    def test_week_bits_are_preserved(self):
+        g = self._group(0xF902)  # ON, Tue-only (bit1)
+        assert g.schedule_type == 6
+        assert g.on_word == 0xF902  # idempotent on the armed encoding
+        assert g.off_word == 0x0602  # week bits ride along
+
+    def test_non_six_type_is_not_hardcoded(self):
+        """Type 3: ON word is 0xFC.. (255-3), NOT 0xF9.."""
+        off = self._group(0x037F)
+        assert off.schedule_type == 3
+        assert off.on_word == 0xFC7F
+        on = self._group(0xFC7F)
+        assert on.armed is True
+        assert on.schedule_type == 3
+        assert on.off_word == 0x037F
+
+    def test_type_zero_edge_encodes_255_when_enabled(self):
+        """Documented edge: type 0 -> enabled byte 255 - 0 = 0xFF."""
+        g = self._group(0x007F)
+        assert g.schedule_type == 0
+        assert g.on_word == 0xFF7F
+        assert g.off_word == 0x007F
+
+    def test_encoding_round_trips_for_every_type(self):
+        """The type derived from the ON word equals the OFF word's type."""
+        for raw_type in range(0, 0x80):
+            off = self._group((raw_type << 8) | 0x7F)
+            on = self._group(((255 - raw_type) << 8) | 0x7F)
+            assert off.schedule_type == raw_type
+            assert on.schedule_type == raw_type
+            assert off.on_word == on.mode_word
+            assert on.off_word == off.mode_word

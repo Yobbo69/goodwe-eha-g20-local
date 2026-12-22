@@ -171,8 +171,9 @@ from .modbus import (
 )
 from .tou import decode_slot_table
 
-if TYPE_CHECKING:  # pragma: no cover — cycle-free: sensor/watchdog import coordinator, never the reverse
+if TYPE_CHECKING:  # pragma: no cover — cycle-free: sensor/switch/watchdog import coordinator, never the reverse
     from .sensor import TouSensorManager
+    from .switch import TouSwitchManager
     from .watchdog import TouWatchdogBridge
 
 _LOGGER = logging.getLogger(__name__)
@@ -896,6 +897,10 @@ class GoodWeEhaRuntimeData:
     # platform at setup. Kept on the runtime data so entry shutdown can
     # unsubscribe its slow-tier listener (platforms unload first).
     tou_sensor_manager: TouSensorManager | None = None
+    # Ticket #17: the lever-switch manager, created by the switch
+    # platform at setup (control opt-in only). Same shutdown contract
+    # as the sensor manager.
+    tou_switch_manager: TouSwitchManager | None = None
 
     async def async_shutdown(self) -> None:
         """Stop all tiers, the slot poller, and close the shared transport."""
@@ -903,6 +908,8 @@ class GoodWeEhaRuntimeData:
             await self.slot_poller.async_stop()
         if self.tou_sensor_manager is not None:
             await self.tou_sensor_manager.async_stop()
+        if self.tou_switch_manager is not None:
+            await self.tou_switch_manager.async_stop()
         if self.tou_bridge is not None:
             await self.tou_bridge.async_stop()
         await self.fast.async_shutdown()

@@ -910,7 +910,7 @@ async def async_setup_entry(
     # slow-tier listener (platforms unload before runtime shutdown).
     runtime.tou_sensor_manager = manager
     if runtime.tou_bridge is not None:
-        runtime.tou_bridge.set_sensor_exposer(manager.expose_group)
+        runtime.tou_bridge.add_group_exposer(manager.expose_group)
 
 
 class GoodWeSensorEntity(CoordinatorEntity[GoodWeTierCoordinator], SensorEntity):

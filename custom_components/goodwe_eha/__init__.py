@@ -27,19 +27,25 @@ slow tier so undocumented-region drift never blanks core telemetry.
 
 Read-only by default: no writable entities, no writes to the device. The
 opt-in control surface (ticket #15, ``enable_control`` via the reconfigure
-flow, default false) spawns the guarded write path and the slot-table
-poll hook only when explicitly enabled — v0.1.0's shipped promise stays
-true until the user opts in.
+flow, default false) spawns the guarded write path, the slot-table poll
+hook, the discovery watchdog and — ticket #17 — the TOU lever switches +
+the ``set_tou_group`` service only when explicitly enabled; v0.1.0's
+shipped promise stays true until the user opts in.
 """
 
 from __future__ import annotations
 
 import logging
 
-from homeassistant.const import Platform
+import voluptuous as vol
+
 from homeassistant.components import persistent_notification
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_ENABLE_CONTROL,
@@ -50,22 +56,42 @@ from .const import (
     CONF_UNIT_ID,
     DOMAIN,
     FAST_SCAN_INTERVAL,
+    SERVICE_SET_TOU_GROUP,
     SLOW_SCAN_INTERVAL,
+    TOU_GROUPS_TOTAL,
+    TOU_SLOT_REGISTERS,
+    TOU_SLOT_TABLE_ADDRESS,
+    TOU_TYPE_BYTE_OFFSET,
 )
-from .control import ControlWritePath, SlotTablePoller
+from .control import ControlWriteError, ControlWritePath, SlotTablePoller
 from .watchdog import TouWatchdogBridge
 from .coordinator import (
+    DATA_KEY_TOU_SLOTS,
     GoodWeDiagnosticCoordinator,
     GoodWeEhaConfigEntry,
     GoodWeEhaRuntimeData,
     GoodWeFastCoordinator,
     GoodWeSlowCoordinator,
 )
-from .modbus import GoodWeModbusClient
+from .modbus import GoodWeModbusClient, GoodWeModbusError
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
+
+
+def _platforms_for(entry: GoodWeEhaConfigEntry) -> list[Platform]:
+    """The platforms this entry loads: sensor always, switch under opt-in.
+
+    Ticket #17: the lever-switch platform is the write surface, so it
+    is forwarded only when ``enable_control`` is true — with control
+    off the entry keeps the v0.1.0 read-only promise (zero switch
+    entities, zero write function codes).
+    """
+    platforms = list(PLATFORMS)
+    if _control_enabled(entry):
+        platforms.append(Platform.SWITCH)
+    return platforms
 
 
 def _control_enabled(entry: GoodWeEhaConfigEntry) -> bool:
@@ -92,6 +118,132 @@ def _make_tou_notify(hass: HomeAssistant):
     return _notify
 
 
+def _make_control_notify(hass: HomeAssistant):
+    """Persistent-notification sink for control write-path errors (#17).
+
+    A stable notification id keeps the tray tidy: every control write
+    rejection/failure (whitelist, cooldown, budget, verify mismatch,
+    wire failure) replaces the previous one. The switches and the
+    ``set_tou_group`` service never notify twice for one event — the
+    write path owns the notification.
+    """
+
+    async def _notify(message: str) -> None:
+        persistent_notification.async_create(
+            hass,
+            message,
+            title="GoodWe EHA G20",
+            notification_id="goodwe_eha_control_write",
+        )
+
+    return _notify
+
+
+#: Schema for ``goodwe_eha.set_tou_group`` (ticket #17). The group range
+#: spans the full 8-group layout; an unconfigured group is rejected at
+#: runtime with a notification (not a schema error) — the schema only
+#: enforces the layout bounds.
+_SET_TOU_GROUP_SCHEMA = vol.Schema(
+    {
+        vol.Required("group"): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=TOU_GROUPS_TOTAL)
+        ),
+        vol.Required("enabled"): cv.boolean,
+    }
+)
+
+
+def _loaded_entry(hass: HomeAssistant) -> GoodWeEhaConfigEntry | None:
+    """The first LOADED entry of this domain (one-dongle reality)."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if (
+            entry.state is ConfigEntryState.LOADED
+            and entry.runtime_data is not None
+        ):
+            return entry
+    return None
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the domain: register ``set_tou_group`` (ticket #17).
+
+    The service is the automation-facing lever API. It never bypasses
+    #15's guarded write path: whitelist, per-register cooldown, daily
+    budget and write-then-verify all apply, and every rejection or
+    failure surfaces via log + persistent notification (the write
+    path's notify sink). Success feedback is the switch state (the
+    read-back) — HA services return no value.
+    """
+    del config
+    notify_control = _make_control_notify(hass)
+
+    async def _handle_set_tou_group(call: ServiceCall) -> None:
+        group_number: int = call.data["group"]
+        enabled: bool = call.data["enabled"]
+        entry = _loaded_entry(hass)
+        if entry is None:
+            _LOGGER.warning("set_tou_group: no loaded entry; not writing")
+            await notify_control(
+                "set_tou_group: no loaded GoodWe EHA entry; no write attempted."
+            )
+            return
+        runtime = entry.runtime_data
+        control = runtime.control
+        if control is None:
+            _LOGGER.warning(
+                "set_tou_group: control disabled; group %d untouched",
+                group_number,
+            )
+            await notify_control(
+                "set_tou_group: control is not enabled for this entry "
+                "(enable_control option); no write attempted."
+            )
+            return
+        data = runtime.slow.serveable_data
+        groups = (data or {}).get(DATA_KEY_TOU_SLOTS) or ()
+        group = next((g for g in groups if g.number == group_number), None)
+        if group is None or not group.configured:
+            _LOGGER.warning(
+                "set_tou_group: group %d not configured; untouched",
+                group_number,
+            )
+            await notify_control(
+                f"set_tou_group: TOU group {group_number} is not configured; "
+                "no write attempted."
+            )
+            return
+        address = (
+            TOU_SLOT_TABLE_ADDRESS
+            + (group_number - 1) * TOU_SLOT_REGISTERS
+            + TOU_TYPE_BYTE_OFFSET
+        )
+        word = group.on_word if enabled else group.off_word
+        try:
+            verified = await control.write(address, word)
+        except ControlWriteError:
+            # The write path already notified with the specific reason
+            # (whitelist / cooldown / budget / verify mismatch).
+            return
+        except GoodWeModbusError as err:
+            # Both wire attempts failed; the path already notified.
+            _LOGGER.warning("set_tou_group: wire failure: %s", err)
+            return
+        _LOGGER.info(
+            "set_tou_group: group %d %s (0x%04X) verified",
+            group_number,
+            "armed" if enabled else "disarmed",
+            verified,
+        )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_TOU_GROUP,
+        _handle_set_tou_group,
+        schema=_SET_TOU_GROUP_SCHEMA,
+    )
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) -> bool:
     """Set up GoodWe EHA G20 from a config entry."""
     fast_interval = entry.options.get(CONF_FAST_SCAN_INTERVAL, FAST_SCAN_INTERVAL)
@@ -116,7 +268,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
         owns_client=False,
     )
     if _control_enabled(entry):
-        control = ControlWritePath(client)
+        control = ControlWritePath(client, notify=_make_control_notify(hass))
         slot_poller = SlotTablePoller(client)
         # Ticket #16: the discovery watchdog rides the SLOW TIER (the
         # existing poller) rather than #15's 60 s/12-register hook — see
@@ -209,7 +361,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
         tou_bridge.async_start()
 
     try:
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        await hass.config_entries.async_forward_entry_setups(
+            entry, _platforms_for(entry)
+        )
     except BaseException:
         await runtime.async_shutdown()
         raise
@@ -218,7 +372,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
 
 async def async_unload_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) -> bool:
     """Unload a config entry: stop both tiers and close the transport."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unload_ok = await hass.config_entries.async_unload_platforms(
+        entry, _platforms_for(entry)
+    )
     if unload_ok:
         await entry.runtime_data.async_shutdown()
     return unload_ok
