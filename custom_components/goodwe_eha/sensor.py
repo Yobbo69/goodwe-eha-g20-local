@@ -17,9 +17,13 @@ Entity-naming / device-assignment conventions (tickets #2, #4 and #5):
   expose the decoded **label string** as state (not an ENUM device
   class): the decode layer's unknown-code fallback stays visible instead
   of tripping HA's strict options validation.
-* All 102 sensors share a single ``GoodWeSensorEntityDescription`` table
-  and ``GoodWeSensorEntity`` class. Static provenance (register address,
-  ``raw_only`` flag, and concise sign/uncertainty/anomaly notes) is
+* All 106 sensors share a single ``GoodWeSensorEntityDescription`` table
+  and ``GoodWeSensorEntity`` class — except the ticket #16 TOU group
+  summary sensors (``TouGroupSensor``), which are dynamic (one per
+  configured group, owned by ``TouSensorManager``) and never deleted:
+  a cleared group's sensor goes unavailable, never removed. Static
+  provenance (register address, ``raw_only`` flag, and concise
+  sign/uncertainty/anomaly notes) is
   exposed in ``extra_state_attributes`` and excluded from the recorder
   via ``_unrecorded_attributes``; full documentation lives in
   ``docs/registers.md`` (HA ``strings.json`` disallows entity
@@ -46,6 +50,7 @@ region drift never blanks config/status or core telemetry.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Any, Literal
 
 from homeassistant.components.sensor import (
@@ -63,7 +68,7 @@ from homeassistant.const import (
     UnitOfFrequency,
     UnitOfPower,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -96,6 +101,7 @@ from .const import (
     FAST_CHARGE_STOP_SOC_ADDRESS,
     GRID_EXCHANGE_ADDRESS,
     INVERTER_POWER_ADDRESS,
+    MAX_GRID_CHARGE_POWER_ADDRESS,
     METER_CURRENT_R_ADDRESS,
     METER_CURRENT_S_ADDRESS,
     METER_CURRENT_T_ADDRESS,
@@ -112,6 +118,7 @@ from .const import (
     MPPT2_POWER_ADDRESS,
     MPPT3_POWER_ADDRESS,
     MPPT4_POWER_ADDRESS,
+    PARALLEL_STRONG_CHARGE_ADDRESS,
     PV1_CURRENT_ADDRESS,
     PV1_VOLTAGE_ADDRESS,
     PV2_CURRENT_ADDRESS,
@@ -166,6 +173,7 @@ from .coordinator import (
     DATA_KEY_INVERTER_POWER,
     DATA_KEY_LOAD_BACKUP_POWER,
     DATA_KEY_LOAD_TOTAL_RAW,
+    DATA_KEY_MAX_GRID_CHARGE_POWER_RAW,
     DATA_KEY_METER_CURRENT_R,
     DATA_KEY_METER_CURRENT_S,
     DATA_KEY_METER_CURRENT_T,
@@ -182,6 +190,7 @@ from .coordinator import (
     DATA_KEY_MPPT2_POWER,
     DATA_KEY_MPPT3_POWER,
     DATA_KEY_MPPT4_POWER,
+    DATA_KEY_PARALLEL_STRONG_CHARGE_RAW,
     DATA_KEY_PER_PHASE_CURRENT_R,
     DATA_KEY_PER_PHASE_CURRENT_S,
     DATA_KEY_PER_PHASE_CURRENT_T,
@@ -206,6 +215,7 @@ from .coordinator import (
     DATA_KEY_RATED_POWER_RAW,
     DATA_KEY_SOC,
     DATA_KEY_TOU_MASTER_SWITCH,
+    DATA_KEY_TOU_SLOTS,
     DATA_KEY_WORK_MODE,
     DATA_KEY_WORK_MODE_SETTING,
     GoodWeEhaConfigEntry,
@@ -213,6 +223,7 @@ from .coordinator import (
     GoodWeTierCoordinator,
     diagnostic_data_key,
 )
+from .tou import SlotGroup
 
 # Coordinators handle all polling, so no entity-level parallel updates needed.
 PARALLEL_UPDATES = 0
@@ -688,7 +699,29 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         role="inverter",
         data_key=DATA_KEY_TOU_MASTER_SWITCH,
         register=TOU_MASTER_SWITCH_ADDRESS,
-        note="TOU time-group registers (47547+) are NOT exposed: per-installation semantics, app-reflection lag.",
+        note="TOU master switch; per-group read-back rides the summary sensors (ticket #16), app-reflection lag applies.",
+    ),
+    # Ticket #16: the two config registers #5 did not cover. RAW-ONLY per
+    # the ticket's kill criteria — the official map/vault claim per-mille
+    # scaling, but the only field observations are single-state (47606 =
+    # 0, 47616 = 500) with no behavioural cross-check (TOU charge slots
+    # do not honour 47606 at all). GLOSSARY raw-only rule: ship raw
+    # integers, document the uncertainty, promote on two-state evidence.
+    _raw_desc(
+        "inverter",
+        "max_grid_charge_power_raw",
+        "inverter_max_grid_charge_power_raw",
+        DATA_KEY_MAX_GRID_CHARGE_POWER_RAW,
+        MAX_GRID_CHARGE_POWER_ADDRESS,
+        "Raw-only: per-mille scale claimed by sources but never field-cross-checked (observed 0; TOU charge slots do not honour it).",
+    ),
+    _raw_desc(
+        "inverter",
+        "parallel_strong_charge_raw",
+        "inverter_parallel_strong_charge_raw",
+        DATA_KEY_PARALLEL_STRONG_CHARGE_RAW,
+        PARALLEL_STRONG_CHARGE_ADDRESS,
+        "Raw-only: per-mille scale claimed by sources but never field-cross-checked (single-state observation: 500).",
     ),
     # --- Battery device (fast + slow) ------------------------------------
     GoodWeSensorEntityDescription(
@@ -866,6 +899,14 @@ async def async_setup_entry(
         GoodWeSensorEntity(coordinators[desc.tier], entry, desc)
         for desc in SENSOR_DESCRIPTIONS
     )
+    # Ticket #16: TOU summary sensors — one per configured group, owned
+    # by the manager (unconditional read-back). The control-gated
+    # watchdog bridge (runtime.tou_bridge) owns events/notifications and
+    # can request exposure of a discovered group via the same manager.
+    manager = TouSensorManager(runtime.slow, entry, async_add_entities)
+    manager.async_start()
+    if runtime.tou_bridge is not None:
+        runtime.tou_bridge.set_sensor_exposer(manager.expose_group)
 
 
 class GoodWeSensorEntity(CoordinatorEntity[GoodWeTierCoordinator], SensorEntity):
@@ -905,3 +946,151 @@ class GoodWeSensorEntity(CoordinatorEntity[GoodWeTierCoordinator], SensorEntity)
         if data is None:
             return None
         return data.get(self.entity_description.data_key)
+
+
+class TouGroupSensor(CoordinatorEntity[GoodWeTierCoordinator], SensorEntity):
+    """One TOU time-group summary sensor (ticket #16 read-back).
+
+    State is the human summary (``ON · 18:31–21:00 · daily · discharge
+    85% · floor 40%``); attributes carry the full decoded view plus the
+    raw register words. Availability is DATA-DRIVEN: the sensor goes
+    unavailable when its group is cleared in the app and returns when
+    the group is configured again — entities are never deleted (no
+    registry surgery, per the ticket).
+    """
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: GoodWeTierCoordinator,
+        entry: GoodWeEhaConfigEntry,
+        group_number: int,
+    ) -> None:
+        """Bind to the slow tier; identity is keyed by group number."""
+        super().__init__(coordinator)
+        self._group_number = group_number
+        self._attr_unique_id = (
+            f"{entry.entry_id}-inverter-tou_group_{group_number}"
+        )
+        self._attr_device_info = _device_info(entry, "inverter")
+        self._attr_translation_key = f"tou_group_{group_number}"
+
+    def _group(self) -> SlotGroup | None:
+        """The live decoded group, or None while the tier is unavailable."""
+        data = self.coordinator.serveable_data
+        if data is None:
+            return None
+        for group in data.get(DATA_KEY_TOU_SLOTS) or ():
+            if group.number == self._group_number:
+                return group
+        return None
+
+    @property
+    def available(self) -> bool:
+        """Tier available AND the group still configured.
+
+        A cleared group flips this False (sensor unavailable, entity
+        kept); the control-gated watchdog adds the event + persistent
+        notification on top.
+        """
+        group = self._group()
+        return (
+            self.coordinator.is_available
+            and group is not None
+            and group.configured
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        """The human summary, or None while unavailable."""
+        group = self._group()
+        if group is None or not group.configured:
+            return None
+        return group.summary
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Full decoded view: window, days, direction + %, SOC, months, raw words."""
+        group = self._group()
+        if group is None:
+            return None
+        return group.attributes
+
+
+class TouSensorManager:
+    """Owns the summary-sensor lifecycle for the TOU slot table.
+
+    Read-back is UNCONDITIONAL (the ticket's goal: let users and
+    orchestrators pull what is currently set — no control opt-in
+    required): every configured group gets a sensor, at setup for the
+    groups the first slow poll found and on any later poll for groups
+    configured in the app since. Exposure is deliberately NOT debounced
+    here — a summary sensor flickering unavailable on an app flap is
+    harmless read-back, while an event storm is not; the debounced
+    discovery lives in the control-gated watchdog (``watchdog.py``),
+    which owns the event + notification side.
+
+    Sensors are never removed: a cleared group's sensor goes
+    unavailable through its data-driven ``available`` (no registry
+    surgery) and returns when the group is configured again.
+    """
+
+    def __init__(
+        self,
+        coordinator: GoodWeTierCoordinator,
+        entry: GoodWeEhaConfigEntry,
+        async_add_entities: AddEntitiesCallback,
+    ) -> None:
+        """Bind to the slow tier and the platform's add-entities callback."""
+        self._coordinator = coordinator
+        self._entry = entry
+        self._async_add_entities = async_add_entities
+        self._exposed: set[int] = set()
+        self._unsub: Callable[[], None] | None = None
+
+    def async_start(self) -> None:
+        """Initial sync + subscribe to slow-tier updates (idempotent)."""
+        self._sync()
+        if self._unsub is None:
+
+            @callback
+            def _on_update(_: Any = None) -> None:
+                self._sync()
+
+            self._unsub = self._coordinator.async_add_listener(_on_update)
+
+    async def async_stop(self) -> None:
+        """Unsubscribe from the slow tier."""
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+
+    def expose_group(self, group: SlotGroup) -> None:
+        """Idempotent single-group exposure (watchdog/#17 hook)."""
+        if group.number in self._exposed:
+            return
+        self._exposed.add(group.number)
+        self._async_add_entities(
+            [TouGroupSensor(self._coordinator, self._entry, group.number)]
+        )
+
+    def _sync(self) -> None:
+        """Ensure every configured group has a sensor (never removes)."""
+        data = self._coordinator.data
+        if not data:
+            return
+        groups: list[SlotGroup] | None = data.get(DATA_KEY_TOU_SLOTS)
+        if groups is None:
+            return
+        new = [g for g in groups if g.configured and g.number not in self._exposed]
+        if not new:
+            return
+        for group in new:
+            self._exposed.add(group.number)
+        self._async_add_entities(
+            [
+                TouGroupSensor(self._coordinator, self._entry, g.number)
+                for g in new
+            ]
+        )

@@ -204,6 +204,16 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     60190: 0,
 }
 
+# Ticket #16: the slow tier reads the FULL 48-register TOU table
+# (47547-47594) plus the two raw config registers. Empty groups 3-8 are
+# seeded with explicit zeros — the real device answers unknown addresses
+# EXC2, and "absent" vs "zero" must differ on the fake slave. 47606/47616:
+# observed single-state (0 / 500); RAW-ONLY per the ticket #16 kill
+# criteria (per-mille scale claimed by sources, never field-cross-checked).
+FIELD_VERIFIED_REGISTERS.update({addr: 0 for addr in range(47559, 47595)})
+FIELD_VERIFIED_REGISTERS[47606] = 0
+FIELD_VERIFIED_REGISTERS[47616] = 500
+
 
 class FakeGoodWeSlave:
     """Asyncio Modbus TCP server with a seeded register store.

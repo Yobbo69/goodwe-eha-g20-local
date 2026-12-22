@@ -280,6 +280,8 @@ TOU_SLOT_TABLE_ADDRESS = 47547  # first slot register (group 1 window start)
 TOU_SLOT_REGISTERS = 6  # registers per group: start, end, type+week, p1, p2, months
 TOU_GROUPS = 2  # field-proven groups (g1 discharge, g2 charge); 47559+ (g3/g4)
 # is writable but functionally dead on this firmware (ticket #18, 2026-12-22)
+TOU_GROUPS_TOTAL = 8  # layout fact: 8 time groups x 6 registers @ 47547 (vault A.4)
+TOU_TABLE_READ_COUNT = TOU_GROUPS_TOTAL * TOU_SLOT_REGISTERS  # 48 regs: 47547-47594
 TOU_TYPE_BYTE_OFFSET = 2  # type byte (arm semantics) inside each slot block
 
 # Whitelist of writable addresses: TOU slot type bytes ONLY (the field-
@@ -295,6 +297,25 @@ TOU_TYPE_BYTE_ADDRESSES = frozenset(
 # itself is ticket #16; this is the polling hook it hangs off.
 SLOT_TABLE_POLL_INTERVAL_SECONDS = 60
 SLOT_TABLE_READ_COUNT = TOU_GROUPS * TOU_SLOT_REGISTERS  # 12 regs: 47547-47558
+
+# --- TOU read-back + discovery watchdog (ticket #16) -----------------------
+# The slow tier reads the FULL 8-group table every cycle (~10 s) — the
+# summary sensors are unconditional read-back, and the ~10 s cadence is
+# what makes the ticket's "~30 s" debounce arithmetic work (3 confirms).
+# The watchdog keys on window/structure fields ONLY: the type byte (arm
+# state) reflection is lagged (field-proven 2026-12-22), so discovery
+# must not use it.
+WATCHDOG_CONFIRM_POLLS = 3  # consecutive confirming polls before an action
+EVENT_TOU_GROUP_CHANGED = "goodwe_eha_tou_group_changed"
+
+# 47606 / 47616: RAW-ONLY per the ticket #16 kill criteria — the official
+# map/vault claim per-mille scaling, but the only field observations are
+# single-state (47606 = 0, 47616 = 500) with no behavioural cross-check
+# (TOU charge slots do not honour 47606 at all — vault A.5). GLOSSARY
+# raw-only rule: ship raw integers, document the uncertainty, promote on
+# two-state evidence.
+MAX_GRID_CHARGE_POWER_ADDRESS = 47606  # RAW-ONLY (per-mille claimed, unconfirmed)
+PARALLEL_STRONG_CHARGE_ADDRESS = 47616  # RAW-ONLY (per-mille claimed, unconfirmed)
 
 # --- Undocumented diagnostic regions (ticket #5) --------------------------
 # The 2026-12-21 blind scan (~7,300 single-register FC03 probes) answered

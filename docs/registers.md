@@ -28,7 +28,7 @@ Three FC03 batches per cycle: `35181 ×4`, `35137 ×4`, `35301 ×2`.
 
 ## Slow Tier (`goodwe_eha_slow`, default `10 s`)
 
-Nineteen FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`.
+Twenty-two FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`.
 
 ### Inverter — Status & Rated Power
 
@@ -136,7 +136,15 @@ Read-only **sensors** of the EMS mode/limit config the app writes. v1 ships **no
 | `47512` | 1 | `U16` (EMS power set B) | `sensor.inverter_ems_power_set_b` | Observed `0` W. |
 | `47545` | 1 | `U16` enum (fast-charge enable) | `sensor.inverter_fast_charge_enable` | Observed `0` = Disabled. |
 | `47546` | 1 | `U16 %` (fast-charge stop SOC) | `sensor.inverter_fast_charge_stop_soc` | Observed `100` %. |
-| `47612` | 1 | `U16` enum (TOU master switch) | `sensor.inverter_tou_master_switch` | Observed `1` = On. TOU time-group registers `47547+` are **not** exposed: per-installation semantics, app-reflection lag — read-back status only, if at all. |
+| `47612` | 1 | `U16` enum (TOU master switch) | `sensor.inverter_tou_master_switch` | Observed `1` = On. The TOU time-group registers `47547+` are exposed per-group by ticket #16 (see below); app-reflection lag still applies to writes. |
+
+### Inverter — TOU Time Groups & Charge Config (ticket #16, read-only)
+
+| Address | Regs | Official type / scale | Entity ID | Observations & notes |
+|---:|---:|---|---|---|
+| `47547` | 48 | Slot table: 8 groups × 6 regs (group N base = `47547 + (N−1)×6`) | `sensor.inverter_tou_group_1..8` (dynamic — one per **configured** group, never deleted) | Offsets per group: +0 start / +1 end time (**binary** hour:minute — `0x121F` = 18:31), +2 mode (high byte = type byte `0xF9` ON / `0x06` OFF, low byte = days bitmask, bit0 Sun, `0x7F` daily), +3 param 1 **S16 ×0.1 %** (sign = direction: −1000 = charge 100 %, +850 = discharge 85 %), +4 param 2 = target/cut-off SOC %, +5 param 3 = months mask (`0x0FFF` all year; live g1 reads `0x1FFF` — bit 12 undocumented, kept visible). Live 2026-12-22: g1 = 18:31–21:00 daily discharge +85 % floor 40 %, g2 = 11:01–15:59 daily charge −100 % target 100 %, g3–g8 empty. State = human summary; attributes = full decoded view + raw words. Cleared group → sensor unavailable (no registry surgery) + persistent notification under the control opt-in; discovery debounce 3 confirming polls (~30 s), keyed on structure fields only (type-byte reflection is lagged). |
+| `47606` | 1 | Claimed per-mille — **unconfirmed** | `sensor.inverter_max_grid_charge_power_raw` | **RAW-ONLY.** Observed `0` (single state); TOU charge slots do **not** honour it (vault A.5). Scale never field-cross-checked — raw-only rule; promote on two-state evidence. |
+| `47616` | 1 | Claimed per-mille — **unconfirmed** | `sensor.inverter_parallel_strong_charge_raw` | **RAW-ONLY.** Observed `500` (single state). Scale never field-cross-checked — raw-only rule. |
 
 ### Battery — Config/Status (ticket #5, read-only)
 
