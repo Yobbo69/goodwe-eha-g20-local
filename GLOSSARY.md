@@ -18,7 +18,7 @@ _Avoid_: ES map, input register (for this device)
 
 **Time group**:
 One of the inverter's 8 scheduled-behaviour slots: a window (start/end time, days, months) plus power and battery-SOC target. Time groups run under the TOU master switch without changing the base work mode.
-_Avoid_: slot, schedule, programme
+_Avoid_: slot, schedule, programme, **channel** (2026-12-22 grilling: "toggle a TOU channel" means toggling a time group's lever — channel is not a domain term here; per-phase R/S/T values are telemetry, not controllable channels)
 
 **Type byte**:
 The high byte of a time group's mode register; encodes the schedule type and its on/off state. Writing it is the proven local control lever for toggling a **Time group**.
@@ -29,7 +29,12 @@ The inverter's requested operating mode (self-use, charge from PV, import, expor
 _Avoid_: operation mode (ambiguous between the two)
 
 **Control lever**:
-A writable register whose effect on inverter behaviour has been live-verified on the target device. Only levers count as proven control paths; everything else is unverified until tested.
+A writable register whose effect on inverter behaviour has been live-verified on the target device. Only levers count as proven control paths; everything else is unverified until tested. The time-group type byte is the only live-verified lever to date (2026-12-21 supervised bidirectional test on group 2; group 1's identical lever pending verification).
+_Avoid_: write target, push register
+
+**Opt-in control** (settled 2026-12-22 grilling):
+The integration's write surface is off by default; a user-enabled option spawns the control entities — time-group lever switches, the slot-table read-back sensors, and the group-discovery watchdog. Standalone config sensors that need no control context (max grid-charge power, strong charge) ship always-on regardless. v0.1.0's shipped promise — "read-only, no writes to the device" — stays true until the user explicitly enables control. Control writes never join the polling tiers; they travel a dedicated single-flight write path with a per-register cooldown and a daily write budget.
+_Avoid_: control mode (implies inverter state), write mode
 
 ### This integration
 
