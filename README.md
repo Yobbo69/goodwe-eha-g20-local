@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.png" alt="GoodWe EHA G20 Local" width="140">
+</p>
+
 # GoodWe EHA G20 — Local Modbus Integration for Home Assistant
 
 [![CI](https://github.com/Yobbo69/goodwe-eha-g20-local/actions/workflows/ci.yml/badge.svg)](https://github.com/Yobbo69/goodwe-eha-g20-local/actions/workflows/ci.yml)
