@@ -138,9 +138,9 @@ class TouWatchdogBridge:
       decoded state) for ``configured`` and ``changed``;
     * a persistent notification for ``cleared`` (plus the event — an
       automation may still want to react);
-    * summary-sensor exposure for ``configured`` via the injected
-      callback (the sensor platform's manager; #17's switch auto-add
-      hangs off the same wiring).
+    * group exposure for ``configured`` via the registered exposer
+      hooks (the sensor platform's manager — #16 — and the switch
+      platform's manager — #17's auto-add — share the list).
     """
 
     def __init__(
@@ -154,7 +154,7 @@ class TouWatchdogBridge:
         """Bind to the slow coordinator; side effects are injectable."""
         self._hass = hass
         self._coordinator = coordinator
-        self._on_configured: Callable[[SlotGroup], None] | None = None
+        self._exposers: list[Callable[[SlotGroup], None]] = []
         self._notify = notify
         self._watchdog = watchdog if watchdog is not None else SlotTableWatchdog()
         self._unsub: Callable[[], None] | None = None
@@ -164,17 +164,18 @@ class TouWatchdogBridge:
         """The debounce engine behind this bridge."""
         return self._watchdog
 
-    def set_sensor_exposer(
-        self, exposer: Callable[[SlotGroup], None]
-    ) -> None:
-        """Wire the sensor platform's exposure hook (idempotent replace).
+    def add_group_exposer(self, exposer: Callable[[SlotGroup], None]) -> None:
+        """Register a group-exposure hook (deduplicated append).
 
-        The platform sets this at its setup — the bridge is constructed
-        in ``__init__`` before the sensor platform exists. The hook is
-        belt-and-braces: the sensor manager also syncs on every slow
-        update itself, and ``expose_group`` is idempotent.
+        Platforms register at their setup — the bridge is constructed
+        in ``__init__`` before the platforms exist. Ticket #16 wires
+        the sensor manager, ticket #17 the switch manager, onto the
+        same list. Each hook is belt-and-braces: the managers also
+        sync on every slow update themselves, and ``expose_group`` is
+        idempotent.
         """
-        self._on_configured = exposer
+        if exposer not in self._exposers:
+            self._exposers.append(exposer)
 
     def async_start(self) -> None:
         """Subscribe to slow-tier updates (idempotent).
@@ -223,10 +224,15 @@ class TouWatchdogBridge:
                     EVENT_TOU_GROUP_CHANGED,
                     {"group": action.group, "old": None, "new": action.new},
                 )
-                if self._on_configured is not None:
-                    group = self._find_group(action.group)
-                    if group is not None:
-                        self._on_configured(group)
+                group = self._find_group(action.group)
+                if group is not None:
+                    for exposer in list(self._exposers):
+                        try:
+                            exposer(group)
+                        except Exception:  # noqa: BLE001 — one platform must not starve the others
+                            _LOGGER.warning(
+                                "group exposer failed", exc_info=True
+                            )
             elif action.kind == "changed":
                 self._hass.bus.async_fire(
                     EVENT_TOU_GROUP_CHANGED,

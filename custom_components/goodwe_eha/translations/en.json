@@ -379,6 +379,32 @@
       "inverter_diag_60190": {
         "name": "Diagnostic 60190 (Undocumented)"
       }
+    },
+    "switch": {
+      "tou_group_1_lever": {
+        "name": "TOU Group 1 Lever"
+      },
+      "tou_group_2_lever": {
+        "name": "TOU Group 2 Lever"
+      },
+      "tou_group_3_lever": {
+        "name": "TOU Group 3 Lever"
+      },
+      "tou_group_4_lever": {
+        "name": "TOU Group 4 Lever"
+      },
+      "tou_group_5_lever": {
+        "name": "TOU Group 5 Lever"
+      },
+      "tou_group_6_lever": {
+        "name": "TOU Group 6 Lever"
+      },
+      "tou_group_7_lever": {
+        "name": "TOU Group 7 Lever"
+      },
+      "tou_group_8_lever": {
+        "name": "TOU Group 8 Lever"
+      }
     }
   },
   "exceptions": {

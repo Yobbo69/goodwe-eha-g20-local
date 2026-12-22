@@ -10,7 +10,10 @@ settled in the 2026-12-22 grilling — do not relitigate here:
 * +2 mode word — high byte = **type byte** (ON ``0xF9`` / OFF ``0x06``
   for type-6 schedules; the field rule from the T7 lever tests is
   ``type_byte > 0x7F`` = armed), low byte = **days-of-week bitmask**
-  (bit0 = Sun, ``0x7F`` = daily).
+  (bit0 = Sun, ``0x7F`` = daily). Library encoding (ticket #17):
+  disabled = raw type, enabled = ``255 - type`` — the lever words are
+  derived (:attr:`SlotGroup.schedule_type` / :attr:`SlotGroup.on_word`
+  / :attr:`SlotGroup.off_word`), never hardcoded as ``0xF9``.
 * +3 param 1 — **S16, scale 0.1 %**; the sign is the direction
   (negative = charge, positive = discharge): ``0x0352`` = 850 =
   +85.0 %, ``0xFC18`` = -1000 = -100.0 %.
@@ -138,8 +141,39 @@ class SlotGroup:
 
     @property
     def armed(self) -> bool:
-        """Field rule from the T7 lever tests: type byte > 0x7F = ON."""
+        """Field rule from the T7 lever tests: type byte > 0x7F = ON.
+
+        The encoding behind the rule is :attr:`schedule_type` (ticket
+        #17): disabled = raw type, enabled = ``255 - type``.
+        """
         return self.type_byte > 0x7F
+
+    @property
+    def schedule_type(self) -> int:
+        """The library schedule type behind the type byte (ticket #17).
+
+        Derivation: high byte ``<= 0x7F`` -> OFF, type = high;
+        ``> 0x7F`` -> ON, type = ``255 - high``. This unit uses type 6
+        (ON ``0xF9`` / OFF ``0x06``; the library treats 6 and -7 as the
+        same schedule type). Edge: type 0 encodes ``0xFF`` enabled.
+        """
+        return (
+            self.type_byte if self.type_byte <= 0x7F else 255 - self.type_byte
+        )
+
+    @property
+    def on_word(self) -> int:
+        """Mode word with the slot ARMED, week bits preserved.
+
+        Derived from :attr:`schedule_type` — the #17 lever writes use
+        this instead of a hardcoded ``0xF9`` high byte.
+        """
+        return ((255 - self.schedule_type) << 8) | self.week_bits
+
+    @property
+    def off_word(self) -> int:
+        """Mode word with the slot DISARMED, week bits preserved."""
+        return (self.schedule_type << 8) | self.week_bits
 
     @property
     def days_label(self) -> str:
