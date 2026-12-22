@@ -33,7 +33,7 @@ Other G20-class firmware may work — the register map follows GoodWe's official
 
 ## Features
 
-- **102 read-only entities** across three devices — Inverter, Battery and Meter — grouped the way you think about them
+- **106 read-only entities** across three devices — Inverter, Battery and Meter — grouped the way you think about them
 - **Two-tier polling:** a fast tier (default 2 s) for live power flow, a slow tier (default 10 s) for SOC, work mode, PV strings, per-phase values, meter detail and BMS data — both intervals adjustable in the UI
 - **Options & reconfigure flows:** tune polling or point the integration at a new dongle IP without losing entity history
 - **Diagnostic entities** for the inverter's undocumented internal telemetry regions — diagnostic-category, disabled by default, so raw device noise never clutters your dashboards unless you deliberately enable it
@@ -50,7 +50,7 @@ Other G20-class firmware may work — the register map follows GoodWe's official
 4. **Settings → Devices & services → Add Integration → "GoodWe EHA G20 (Local Modbus)"**
 5. Enter the dongle's IP (port `502` and unit id `247` are the defaults). The setup flow verifies the dongle actually answers Modbus with an in-range SOC reading before it accepts — a wrong IP fails with a clear error, not a silent hang.
 
-You'll get three devices — **Inverter**, **Battery** and **Meter** — with 67 enabled entities plus 35 opt-in diagnostic ones.
+You'll get three devices — **Inverter**, **Battery** and **Meter** — with 71 enabled entities plus 35 opt-in diagnostic ones.
 
 ### Manual
 

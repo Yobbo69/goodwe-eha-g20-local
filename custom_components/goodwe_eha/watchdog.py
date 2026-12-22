@@ -43,7 +43,7 @@ from .const import (
     EVENT_TOU_GROUP_CHANGED,
     WATCHDOG_CONFIRM_POLLS,
 )
-from .coordinator import GoodWeSlowCoordinator
+from .coordinator import DATA_KEY_TOU_SLOTS, GoodWeSlowCoordinator
 from .tou import SlotGroup, structure_key, structure_payload
 
 _LOGGER = logging.getLogger(__name__)
@@ -148,14 +148,13 @@ class TouWatchdogBridge:
         hass: HomeAssistant,
         coordinator: GoodWeSlowCoordinator,
         *,
-        on_group_configured: Callable[[SlotGroup], None] | None = None,
         notify: NotifyCallback | None = None,
         watchdog: SlotTableWatchdog | None = None,
     ) -> None:
-        """Bind to the slow coordinator; every side effect is injectable."""
+        """Bind to the slow coordinator; side effects are injectable."""
         self._hass = hass
         self._coordinator = coordinator
-        self._on_configured = on_group_configured
+        self._on_configured: Callable[[SlotGroup], None] | None = None
         self._notify = notify
         self._watchdog = watchdog if watchdog is not None else SlotTableWatchdog()
         self._unsub: Callable[[], None] | None = None
@@ -166,7 +165,7 @@ class TouWatchdogBridge:
         return self._watchdog
 
     def set_sensor_exposer(
-        self, callback: Callable[[SlotGroup], None]
+        self, exposer: Callable[[SlotGroup], None]
     ) -> None:
         """Wire the sensor platform's exposure hook (idempotent replace).
 
@@ -175,7 +174,7 @@ class TouWatchdogBridge:
         belt-and-braces: the sensor manager also syncs on every slow
         update itself, and ``expose_group`` is idempotent.
         """
-        self._on_configured = callback
+        self._on_configured = exposer
 
     def async_start(self) -> None:
         """Subscribe to slow-tier updates (idempotent).
@@ -206,7 +205,7 @@ class TouWatchdogBridge:
         data = self._coordinator.data
         if not data:
             return
-        groups: list[SlotGroup] | None = data.get("tou_slots")
+        groups: list[SlotGroup] | None = data.get(DATA_KEY_TOU_SLOTS)
         if groups is None:
             return
         actions = self._watchdog.evaluate(list(groups))
@@ -256,7 +255,7 @@ class TouWatchdogBridge:
         data = self._coordinator.data
         if not data:
             return None
-        groups: list[SlotGroup] | None = data.get("tou_slots")
+        groups: list[SlotGroup] | None = data.get(DATA_KEY_TOU_SLOTS)
         if groups is None:
             return None
         for group in groups:

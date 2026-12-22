@@ -171,7 +171,8 @@ from .modbus import (
 )
 from .tou import decode_slot_table
 
-if TYPE_CHECKING:  # pragma: no cover — avoids the coordinator<->watchdog import cycle
+if TYPE_CHECKING:  # pragma: no cover — cycle-free: sensor/watchdog import coordinator, never the reverse
+    from .sensor import TouSensorManager
     from .watchdog import TouWatchdogBridge
 
 _LOGGER = logging.getLogger(__name__)
@@ -254,8 +255,8 @@ DATA_KEY_TOU_MASTER_SWITCH = "tou_master_switch"
 # raw-only config registers (47606/47616 — per-mille scale claimed by
 # sources but never field-cross-checked; GLOSSARY raw-only rule).
 DATA_KEY_TOU_SLOTS = "tou_slots"
-DATA_KEY_MAX_GRID_CHARGE_POWER_RAW="max_gr..._raw"
-DATA_KEY_PARALLEL_STRONG_CHARGE_RAW="parall..._raw"
+DATA_KEY_MAX_GRID_CHARGE_POWER_RAW = "max_grid_charge_power_raw"
+DATA_KEY_PARALLEL_STRONG_CHARGE_RAW = "parallel_strong_charge_raw"
 DATA_KEY_BATTERY_CAPACITY_CONFIG_RAW = "battery_capacity_config_raw"
 DATA_KEY_BATTERY_MIN_SOC_CONFIG = "battery_min_soc_config"
 
@@ -891,11 +892,17 @@ class GoodWeEhaRuntimeData:
     # control opt-in, like ``control``/``slot_poller``; the summary
     # sensors themselves are unconditional read-back (sensor.py).
     tou_bridge: TouWatchdogBridge | None = None
+    # Ticket #16: the summary-sensor manager, created by the sensor
+    # platform at setup. Kept on the runtime data so entry shutdown can
+    # unsubscribe its slow-tier listener (platforms unload first).
+    tou_sensor_manager: TouSensorManager | None = None
 
     async def async_shutdown(self) -> None:
         """Stop all tiers, the slot poller, and close the shared transport."""
         if self.slot_poller is not None:
             await self.slot_poller.async_stop()
+        if self.tou_sensor_manager is not None:
+            await self.tou_sensor_manager.async_stop()
         if self.tou_bridge is not None:
             await self.tou_bridge.async_stop()
         await self.fast.async_shutdown()

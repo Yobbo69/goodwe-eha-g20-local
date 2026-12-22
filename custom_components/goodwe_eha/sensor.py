@@ -17,17 +17,18 @@ Entity-naming / device-assignment conventions (tickets #2, #4 and #5):
   expose the decoded **label string** as state (not an ENUM device
   class): the decode layer's unknown-code fallback stays visible instead
   of tripping HA's strict options validation.
-* All 106 sensors share a single ``GoodWeSensorEntityDescription`` table
-  and ``GoodWeSensorEntity`` class — except the ticket #16 TOU group
-  summary sensors (``TouGroupSensor``), which are dynamic (one per
-  configured group, owned by ``TouSensorManager``) and never deleted:
-  a cleared group's sensor goes unavailable, never removed. Static
-  provenance (register address, ``raw_only`` flag, and concise
-  sign/uncertainty/anomaly notes) is
-  exposed in ``extra_state_attributes`` and excluded from the recorder
-  via ``_unrecorded_attributes``; full documentation lives in
+* All 104 static sensors share a single
+  ``GoodWeSensorEntityDescription`` table and ``GoodWeSensorEntity``
+  class. Static provenance (register address, ``raw_only`` flag, and
+  concise sign/uncertainty/anomaly notes) is exposed in
+  ``extra_state_attributes`` and excluded from the recorder via
+  ``_unrecorded_attributes``; full documentation lives in
   ``docs/registers.md`` (HA ``strings.json`` disallows entity
   ``description`` keys).
+* The ticket #16 TOU group summary sensors (``TouGroupSensor``) are
+  the dynamic exception: one per configured group (up to 8), owned by
+  ``TouSensorManager``, never deleted — a cleared group's sensor goes
+  unavailable, never removed.
 * Meter energy totals (36015/36017) withhold ``state_class`` until their
   not-accumulating anomaly and unit are field-confirmed, preventing
   unverified readings from entering long-term statistics or the Energy
@@ -905,6 +906,9 @@ async def async_setup_entry(
     # can request exposure of a discovered group via the same manager.
     manager = TouSensorManager(runtime.slow, entry, async_add_entities)
     manager.async_start()
+    # Keep the manager reachable so entry shutdown unsubscribes its
+    # slow-tier listener (platforms unload before runtime shutdown).
+    runtime.tou_sensor_manager = manager
     if runtime.tou_bridge is not None:
         runtime.tou_bridge.set_sensor_exposer(manager.expose_group)
 

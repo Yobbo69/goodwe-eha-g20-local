@@ -36,9 +36,9 @@ from custom_components.goodwe_eha.tou import (
 # Field-verified group-1 block (vault A.4 / live registers 47547-47552):
 # 18:31-21:00, ON, daily, discharge +85.0 %, floor 40 %, months 0x1FFF.
 G1_REGS = [0x121F, 0x1500, 0xF97F, 0x0352, 0x0028, 0x1FFF]
-# Field-verified group-2 block (47553-47558): 11:01-15:59, ON, daily,
+# Field-verified group-2 block (47553-47558): 11:01-15:59, OFF, daily,
 # charge -100.0 %, target 100 %, months 0x0FFF.
-G2_REGS = [0x0B01, 0x0F3B, 0xF97F, 0xFC18, 0x0064, 0x0FFF]
+G2_REGS = [0x0B01, 0x0F3B, 0x067F, 0xFC18, 0x0064, 0x0FFF]
 # Empty group (groups 3-8 on this unit): 00:00-00:00, everything 0x00.
 EMPTY_REGS = [0x0000] * 6
 
@@ -137,7 +137,7 @@ class TestDecodeSlotTable:
         assert g2.param1_pct == pytest.approx(-100.0)
         assert g2.direction == "charge"
         assert g2.param2 == 100
-        assert g2.armed is True
+        assert g2.armed is False  # vault A.4: type byte 0x06 = OFF at rest
 
     def test_empty_groups_not_configured(self):
         groups = decode_slot_table(full_table())
@@ -174,7 +174,7 @@ class TestSummary:
 
     def test_group2_summary_charge(self):
         g2 = decode_slot_table(full_table())[1]
-        assert g2.summary == "ON · 11:01–15:59 · daily · charge 100% · target 100%"
+        assert g2.summary == "OFF · 11:01–15:59 · daily · charge 100% · target 100%"
 
     def test_off_prefix(self):
         regs = list(G1_REGS)

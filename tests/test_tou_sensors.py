@@ -42,7 +42,7 @@ TOU_ENTITY_IDS = [
 ]
 
 G1_REGS = [0x121F, 0x1500, 0xF97F, 0x0352, 0x0028, 0x1FFF]
-G2_REGS = [0x0B01, 0x0F3B, 0xF97F, 0xFC18, 0x0064, 0x0FFF]
+G2_REGS = [0x0B01, 0x0F3B, 0x067F, 0xFC18, 0x0064, 0x0FFF]
 G3_REGS = [0x0800, 0x0900, 0xF97F, 0x0320, 0x0028, 0x0FFF]
 
 
@@ -141,7 +141,7 @@ class TestSummarySensors:
             g1.state == "ON · 18:31–21:00 · daily · discharge 85% · floor 40%"
         )
         assert (
-            g2.state == "ON · 11:01–15:59 · daily · charge 100% · target 100%"
+            g2.state == "OFF · 11:01–15:59 · daily · charge 100% · target 100%"
         )
 
     async def test_attributes_carry_full_decoded_view(self, hass, dongle):

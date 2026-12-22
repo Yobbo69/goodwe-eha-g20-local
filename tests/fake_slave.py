@@ -155,7 +155,7 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     47552: 0x1FFF,  # g1 months mask
     47553: 0x0B01,  # g2 window start 11:01
     47554: 0x0F3B,  # g2 window end 15:59
-    47555: 0xF97F,  # g2 type byte ON, week bits all-days
+    47555: 0x067F,  # g2 type byte OFF (vault A.4: 0x06 at rest), week bits all-days
     47556: 0xFC18,  # g2 p1: -100.0 % charge (S16, 0.1 % scale)
     47557: 0x0064,  # g2 p2: charge target 100 %
     47558: 0x0FFF,  # g2 months mask
