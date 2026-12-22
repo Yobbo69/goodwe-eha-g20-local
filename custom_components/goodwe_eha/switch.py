@@ -14,32 +14,34 @@ group-1 lever verified inside its discharge window, 19:46-19:49):
   nothing until 11:01). The switch is "arm this time group", never
   "charge/discharge now" — automations may pre-arm safely.
 * **State = read-back.** The switch shows the type byte decoded from
-  the slow-tier poll at its cadence — the inverter register is the
-  only truth (the app renders a stale cloud copy, vault 2026-12-22).
-  No optimistic state: after a verified write the switch follows on
-  the next slow poll (~10 s), which is the ticket's honesty rule.
-* **Derived lever words.** ON/OFF words come from the library encoding
-  (``tou.SlotGroup.on_word`` / ``off_word``: enabled = 255 - type,
-  disabled = raw type) with the week bits preserved — never a
-  hardcoded ``0xF9``.
+  the slow-tier poll — the inverter register is the only truth (the app
+  renders a stale cloud copy, vault 2026-12-22). After a verified write,
+  the switch requests an immediate slow-tier refresh so both the switch
+  and summary sensor reflect the verified register without UI snap-back.
+* **Fresh read-modify-write.** Writes go through
+  ``ControlWritePath.write_lever`` which reads the live mode register
+  inside the write lock immediately before deriving ON/OFF words from
+  the library encoding (disabled = raw type, enabled = 255 - type) with
+  ``week_bits`` preserved — never a hardcoded ``0xF9`` and never stale
+  ``week_bits`` from an old slow poll.
 * **Guards are non-negotiable.** Every write travels #15's guarded
-  path (whitelist, per-register cooldown, daily budget,
+  path (whitelist, per-register cooldown, rolling 24h budget,
   write-then-verify). Neither the switch nor the service can bypass
-  them; the write path's notify callback (wired in ``__init__``)
-  surfaces every rejection as a persistent notification.
+  them; the write path's notify callbacks (wired in ``__init__``)
+  surface every rejection/mismatch as a persistent notification, and
+  failures also raise ``HomeAssistantError``.
 * **Failure semantics.** A verify mismatch (the suspected SEMS revert
   signature) marks the switch unavailable — never blind-retried; the
-  next read-back recovers it (HA filters unavailable entities out of
-  toggle calls, so the mark must not be sticky) and the notification
-  is the durable record. A group cleared in the app goes unavailable
-  through its data-driven ``available``; entities are never deleted
-  (no registry surgery).
-* **Auto-add.** The control-gated watchdog (#16) confirms newly
-  configured groups and exposes their switch through the same
-  exposer list that exposes the summary sensor; the manager also
-  syncs on every slow poll so a group configured while the slow tier
-  was down still gets its switch (appearance is harmless — the
-  event/notification side stays debounced in the watchdog).
+  next slow read-back recovers it (HA filters unavailable entities out of
+  toggle calls, so the mark must not be sticky) and the dedicated
+  mismatch notification is the durable record. A group cleared in the
+  app goes unavailable through its data-driven ``available``; entities
+  are never deleted (no registry surgery).
+* **Debounced auto-add.** At initial setup, every already-configured
+  group gets a switch immediately. Once the initial snapshot has been
+  synced and the watchdog is active, newly appearing groups wait for
+  #16's 3-poll debounced watchdog confirmation before creating a
+  permanent switch entity in the registry.
 """
 
 from __future__ import annotations
@@ -50,45 +52,35 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import (
-    TOU_SLOT_REGISTERS,
-    TOU_SLOT_TABLE_ADDRESS,
-    TOU_TYPE_BYTE_OFFSET,
-)
+from .control import ControlWriteError, ControlWritePath, WriteVerifyMismatch
 from .coordinator import (
     DATA_KEY_TOU_SLOTS,
     GoodWeEhaConfigEntry,
     GoodWeTierCoordinator,
 )
-from .control import ControlWriteError, ControlWritePath, WriteVerifyMismatch
 from .modbus import GoodWeModbusError
 from .sensor import _device_info
-from .tou import SlotGroup
+from .tou import SlotGroup, type_byte_address
+
+# Coordinators handle all polling, so no entity-level parallel updates needed.
+PARALLEL_UPDATES = 0
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _type_byte_address(group_number: int) -> int:
-    """The +2 mode-register address of one time group (the lever)."""
-    return (
-        TOU_SLOT_TABLE_ADDRESS
-        + (group_number - 1) * TOU_SLOT_REGISTERS
-        + TOU_TYPE_BYTE_OFFSET
-    )
 
 
 class TouGroupSwitch(CoordinatorEntity[GoodWeTierCoordinator], SwitchEntity):
     """One TOU time-group lever switch (ticket #17).
 
     State is the arm read-back from the type byte (slow-tier cadence);
-    writes go through #15's guarded path with the week bits and the
-    schedule type preserved. Availability is data-driven like the
-    summary sensor: a cleared group flips it unavailable (entity
-    kept), and a verify mismatch marks it unavailable until the next
-    read-back recovers it.
+    writes go through #15's guarded ``write_lever`` path with fresh
+    ``week_bits`` and schedule type preserved. Availability is
+    data-driven like the summary sensor: a cleared group flips it
+    unavailable (entity kept), and a verify mismatch marks it
+    unavailable until the next slow-tier read-back recovers it.
     """
 
     _attr_has_entity_name = True
@@ -107,9 +99,9 @@ class TouGroupSwitch(CoordinatorEntity[GoodWeTierCoordinator], SwitchEntity):
         )
         self._attr_device_info = _device_info(entry, "inverter")
         self._attr_translation_key = f"tou_group_{group_number}_lever"
-        # Set on a verify mismatch (the write did not stick); cleared
-        # by the next successful write. While set, the switch is
-        # unavailable — the ticket's no-blind-retry rule.
+        # Set on a verify mismatch (the write did not stick) so the
+        # switch blips unavailable; cleared observationally on the next
+        # slow-tier coordinator update (or a later successful write).
         self._write_failed = False
 
     @property
@@ -128,6 +120,12 @@ class TouGroupSwitch(CoordinatorEntity[GoodWeTierCoordinator], SwitchEntity):
             if group.number == self._group_number:
                 return group
         return None
+
+    @callback
+    def mark_write_failed(self) -> None:
+        """Mark the switch unavailable after a verify mismatch (service or switch)."""
+        self._write_failed = True
+        self.async_write_ha_state()
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -171,62 +169,50 @@ class TouGroupSwitch(CoordinatorEntity[GoodWeTierCoordinator], SwitchEntity):
         await self._lever_write(False)
 
     async def _lever_write(self, enable: bool) -> None:
-        """One guarded lever write; failures follow the ticket's semantics.
-
-        The write path owns the notification for every rejection and
-        failure (its notify callback is wired to a persistent
-        notification in ``__init__``), so this method only adds the
-        switch-local state: a verify mismatch marks the switch
-        unavailable, any successful write recovers it.
-        """
+        """One guarded lever write; failures notify and raise HomeAssistantError."""
         group = self._group()
         if group is None or not group.configured:
-            _LOGGER.warning(
-                "lever write skipped: TOU group %d is not configured",
-                self._group_number,
-            )
-            return
+            message = f"TOU group {self._group_number} is not configured"
+            _LOGGER.warning("lever write skipped: %s", message)
+            raise HomeAssistantError(message)
         control = self._control
         if control is None:
-            _LOGGER.warning(
-                "lever write skipped: control is not enabled (group %d)",
-                self._group_number,
-            )
-            return
-        address = _type_byte_address(group.number)
-        word = group.on_word if enable else group.off_word
+            message = f"control is not enabled (group {self._group_number})"
+            _LOGGER.warning("lever write skipped: %s", message)
+            raise HomeAssistantError(message)
+        address = type_byte_address(group.number)
         try:
-            await control.write(address, word)
-        except WriteVerifyMismatch:
+            await control.write_lever(address, enable)
+        except WriteVerifyMismatch as err:
             # The value did not stick (suspected SEMS/cloud revert):
-            # unavailable until a later write succeeds. Never blind
-            # retry (the write path already notified).
+            # blip unavailable until the next slow-tier read-back
+            # recovers it. Never blind-retry (write path notified).
             self._write_failed = True
             self.async_write_ha_state()
-            return
-        except ControlWriteError:
-            # Cooldown / budget / whitelist rejection: the write path
-            # already notified with the specific reason.
-            return
+            raise HomeAssistantError(str(err)) from err
+        except ControlWriteError as err:
+            # Cooldown / budget / whitelist / invalid-state rejection:
+            # the write path already notified with the specific reason.
+            raise HomeAssistantError(str(err)) from err
         except GoodWeModbusError as err:
-            # Both wire attempts failed: the write path already
-            # notified; the switch stays available (state follows the
-            # next read-back, which will show the untouched register).
+            # Wire failure: the write path already notified; the switch
+            # stays available (state follows the read-back).
             _LOGGER.warning("lever write failed on the wire: %s", err)
-            return
+            raise HomeAssistantError(str(err)) from err
         self._write_failed = False
-        self.async_write_ha_state()
+        await self.coordinator.async_request_refresh()
 
 
 class TouSwitchManager:
     """Owns the lever-switch lifecycle for the TOU slot table.
 
-    Mirrors :class:`~.sensor.TouSensorManager`: exposure is
-    deliberately NOT debounced here (a switch appearing for a group
-    that flaps in the app is harmless — the event/notification side
-    stays debounced in the control-gated watchdog), and switches are
-    never removed (a cleared group's switch goes unavailable through
-    its data-driven ``available``).
+    At startup, every already-configured group gets a switch on the
+    first successful slow-tier snapshot. Once that initial sync lands
+    and ``use_watchdog`` is True, runtime additions are gated on the
+    3-poll debounced watchdog calling :meth:`expose_group`, preventing a
+    single transient non-zero poll from creating a permanent switch
+    entity. Switches are never removed (a cleared group's switch goes
+    unavailable through its data-driven ``available``).
     """
 
     def __init__(
@@ -234,12 +220,17 @@ class TouSwitchManager:
         coordinator: GoodWeTierCoordinator,
         entry: GoodWeEhaConfigEntry,
         async_add_entities: AddEntitiesCallback,
+        *,
+        use_watchdog: bool = True,
     ) -> None:
         """Bind to the slow tier and the platform's add-entities callback."""
         self._coordinator = coordinator
         self._entry = entry
         self._async_add_entities = async_add_entities
+        self._use_watchdog = use_watchdog
         self._exposed: set[int] = set()
+        self._entities: dict[int, TouGroupSwitch] = {}
+        self._initial_synced = False
         self._unsub: Callable[[], None] | None = None
 
     def async_start(self) -> None:
@@ -259,34 +250,42 @@ class TouSwitchManager:
             self._unsub()
             self._unsub = None
 
+    def mark_write_failed(self, group_number: int) -> None:
+        """Propagate a service-triggered verify mismatch to its switch entity."""
+        entity = self._entities.get(group_number)
+        if entity is not None:
+            entity.mark_write_failed()
+
+    def _create_entity(self, group_number: int) -> TouGroupSwitch:
+        """Construct and track a single lever switch entity."""
+        entity = TouGroupSwitch(self._coordinator, self._entry, group_number)
+        self._exposed.add(group_number)
+        self._entities[group_number] = entity
+        return entity
+
     def expose_group(self, group: SlotGroup) -> None:
         """Idempotent single-group exposure (the watchdog's hook)."""
         if group.number in self._exposed:
             return
-        self._exposed.add(group.number)
-        self._async_add_entities(
-            [TouGroupSwitch(self._coordinator, self._entry, group.number)]
-        )
+        self._async_add_entities([self._create_entity(group.number)])
 
     def _sync(self) -> None:
-        """Ensure every configured group has a switch (never removes)."""
-        data = self._coordinator.data
+        """Expose configured groups initially (and on updates when no watchdog)."""
+        if not self._coordinator.last_update_success:
+            return
+        if self._use_watchdog and self._initial_synced:
+            return
+        data = self._coordinator.serveable_data
         if not data:
             return
         groups: list[SlotGroup] | None = data.get(DATA_KEY_TOU_SLOTS)
         if groups is None:
             return
+        self._initial_synced = True
         new = [g for g in groups if g.configured and g.number not in self._exposed]
         if not new:
             return
-        for group in new:
-            self._exposed.add(group.number)
-        self._async_add_entities(
-            [
-                TouGroupSwitch(self._coordinator, self._entry, g.number)
-                for g in new
-            ]
-        )
+        self._async_add_entities([self._create_entity(g.number) for g in new])
 
 
 async def async_setup_entry(
@@ -303,7 +302,12 @@ async def async_setup_entry(
     """
     del hass
     runtime = entry.runtime_data
-    manager = TouSwitchManager(runtime.slow, entry, async_add_entities)
+    manager = TouSwitchManager(
+        runtime.slow,
+        entry,
+        async_add_entities,
+        use_watchdog=runtime.tou_bridge is not None,
+    )
     manager.async_start()
     # Keep the manager reachable so entry shutdown unsubscribes its
     # slow-tier listener (platforms unload before runtime shutdown).

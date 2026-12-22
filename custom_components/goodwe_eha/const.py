@@ -6,9 +6,12 @@ DOMAIN = "goodwe_eha"
 
 # Connection defaults (verified on-device 2026-12: unit ids 1 and 247 both
 # answer identically; 247 is the GoodWe convention and is pinned as default).
-DEFAULT_HOST = None  # must be configured; dongle should have a DHCP reservation
 DEFAULT_PORT = 502
 DEFAULT_UNIT_ID = 247
+
+# Device models per ADR-0002 / field hardware.
+BATTERY_MODEL = "GW9.0-BAT-D-G20"
+INVERTER_MODEL = "GW9.999K-EHA-G20"
 
 # Polling tiers (design decision 2026-12-21: fast ~2 s, slow ~10 s, tunable
 # independently via the options flow — ticket #2 amendment).
@@ -274,7 +277,8 @@ WORK_MODE_SETTINGS = {
 # dead), so a buggy automation writing a wrong address would get zero
 # feedback from the device alone.
 WRITE_COOLDOWN_SECONDS = 60  # minimum gap between writes to the same register
-WRITE_DAILY_BUDGET = 20  # max writes per day (in-memory; resets on reload)
+WRITE_DAILY_BUDGET = 20  # max writes per rolling 24h window (in-memory; resets on reload)
+WRITE_BUDGET_WINDOW_SECONDS = 86400.0  # rolling 24-hour budget window
 WRITE_VERIFY_DELAY_SECONDS = 2.0  # readback delay after a write (verification)
 TOU_SLOT_TABLE_ADDRESS = 47547  # first slot register (group 1 window start)
 TOU_SLOT_REGISTERS = 6  # registers per group: start, end, type+week, p1, p2, months
@@ -292,11 +296,6 @@ TOU_TYPE_BYTE_ADDRESSES = frozenset(
     TOU_SLOT_TABLE_ADDRESS + group * TOU_SLOT_REGISTERS + TOU_TYPE_BYTE_OFFSET
     for group in range(TOU_GROUPS)
 )  # {47549, 47555}
-
-# Slot-table readback polling (only while control is enabled): the watchdog
-# itself is ticket #16; this is the polling hook it hangs off.
-SLOT_TABLE_POLL_INTERVAL_SECONDS = 60
-SLOT_TABLE_READ_COUNT = TOU_GROUPS * TOU_SLOT_REGISTERS  # 12 regs: 47547-47558
 
 # --- TOU read-back + discovery watchdog (ticket #16) -----------------------
 # The slow tier reads the FULL 8-group table every cycle (~10 s) — the

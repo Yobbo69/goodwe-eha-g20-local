@@ -245,14 +245,22 @@ class TestDiagnosticEntities:
             assert str(addr) in name
 
     async def test_enabling_reveals_raw_value_and_provenance(self, hass, dongle):
-        """Enable one entity -> raw U16 value + register/note attributes."""
+        """Disabled diagnostic tier does zero setup reads; enabling triggers reload refresh."""
         entry = await setup_entry(hass, dongle)
+        diag_set = set(DIAGNOSTIC_ADDRESSES)
+        assert not any(
+            addr in diag_set for _unit, addr, _count in dongle.slave.received_requests
+        )
+
         ent_reg = er.async_get(hass)
         entity_id = "sensor.inverter_diagnostic_48920_undocumented"
         ent_reg.async_update_entity(entity_id, disabled_by=None)
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
 
+        assert any(
+            addr in diag_set for _unit, addr, _count in dongle.slave.received_requests
+        )
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == "860"  # fake-slave seed sample

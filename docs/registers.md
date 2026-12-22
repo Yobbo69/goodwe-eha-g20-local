@@ -146,6 +146,18 @@ Read-only **sensors** of the EMS mode/limit config the app writes. v1 ships **no
 | `47606` | 1 | Claimed per-mille — **unconfirmed** | `sensor.inverter_max_grid_charge_power_raw` | **RAW-ONLY.** Observed `0` (single state); TOU charge slots do **not** honour it (vault A.5). Scale never field-cross-checked — raw-only rule; promote on two-state evidence. |
 | `47616` | 1 | Claimed per-mille — **unconfirmed** | `sensor.inverter_parallel_strong_charge_raw` | **RAW-ONLY.** Observed `500` (single state). Scale never field-cross-checked — raw-only rule. |
 
+### Inverter — Opt-in Control Levers (`enable_control`, FC16 qty=1)
+
+Loaded only when `enable_control` is enabled via **Reconfigure** (default off — zero writes when disabled). All writes go through `ControlWritePath.write_lever` (whitelist, fresh FC03 read-modify-write preserving `week_bits`, no-op skip, 60 s per-register cooldown, rolling 24h budget of 20 writes, FC03 write-then-verify with no blind retry on mismatch).
+
+| Address | Regs | Encoding | Entities / Service | Observations & notes |
+|---:|---:|---|---|---|
+| `47549` | 1 | Group 1 `+2` mode word (high = type byte: disabled = `type`, enabled = `255 − type`; low = `week_bits`) | `switch.inverter_tou_group_1_lever` / `goodwe_eha.set_tou_group` | Whitelisted & field-verified bidirectionally (type 6: ON `0xF9`, OFF `0x06`). |
+| `47555` | 1 | Group 2 `+2` mode word (same derived encoding) | `switch.inverter_tou_group_2_lever` / `goodwe_eha.set_tou_group` | Whitelisted & field-verified bidirectionally (type 6: ON `0xF9`, OFF `0x06`). |
+| `47561+` | 1 | Groups 3–8 `+2` mode words | `switch.inverter_tou_group_3..8_lever` (only when configured and watchdog-confirmed) | **Not whitelisted** — writes are rejected before any I/O with a notification and error until supervised probing confirms behaviour (ticket #18). |
+
+Service `goodwe_eha.set_tou_group` accepts `group` (`1..8`, strict integer), `enabled` (`bool`), and optional `entry_id` (config entry ID for multi-entry setups). On success the slow tier refreshes immediately so the switch and summary sensor reflect read-back truth.
+
 ### Battery — Config/Status (ticket #5, read-only)
 
 | Address | Regs | Official type | Entity ID | Observations & notes |

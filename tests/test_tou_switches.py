@@ -6,36 +6,46 @@ test_tou_decode.py::TestTypeByteEncoding):
 * Switches exist only for CONFIGURED groups, and only under the
   ``enable_control`` opt-in (the switch platform is not loaded at all
   with control off — the v0.1.0 no-write promise stays true).
-* State = read-back from the type byte at slow-tier cadence (honest
-  about reflection lag; the inverter register is the only truth —
-  vault 2026-12-22).
-* Writes go through #15's guarded path: the enabled/disabled word is
-  derived from the library encoding (never a hardcoded ``0xF9``) and
-  the week bits are preserved.
-* Guard semantics end-to-end: cooldown hit and budget exhaustion are
-  rejected + notified; a verify mismatch marks the switch unavailable
-  (never blind-retried) and a later successful write recovers it.
-* Service ``goodwe_eha.set_tou_group``: works for configured groups,
-  rejects unknown/cleared groups and a missing opt-in with a
-  persistent notification.
+* State = read-back from the type byte at slow-tier cadence, with an
+  immediate refresh after a verified write so the UI doesn't snap back.
+* Writes go through #15's guarded ``write_lever`` path: fresh FC03 read
+  preserves app-updated week bits, derived encoding (never hardcoded
+  ``0xF9``), idempotent no-ops send zero FC16 writes.
+* Guard semantics end-to-end: cooldown hit, budget exhaustion, verify
+  mismatch, protocol rejection, and transient timeout are notified AND
+  raise ``ServiceValidationError`` / ``HomeAssistantError``; verify
+  mismatch notifications use a separate notification ID and blip the
+  switch unavailable (both from switch calls and service calls) until
+  the next slow-tier read-back recovers it.
+* Service ``goodwe_eha.set_tou_group``: strict group schema, multi-entry
+  targeting/ambiguity handling, rejects unknown/cleared/control-off.
 * Auto-add wiring: a watchdog-confirmed new group gets its switch +
-  sensor at runtime (no reload); a cleared group goes unavailable
-  (entity retained, never deleted).
+  sensor at runtime only after 3 confirming polls (no reload); a cleared
+  group goes unavailable (entity retained, never deleted).
+* Reconfigure toggle: disabling ``enable_control`` cleanly unloads the
+  switch platform; re-enabling works without stale entities or warnings.
 """
 
 from __future__ import annotations
 
 import pytest
+from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
+from custom_components.goodwe_eha import (
+    NOTIFICATION_ID_CONTROL_MISMATCH,
+    NOTIFICATION_ID_CONTROL_WRITE,
+)
 from custom_components.goodwe_eha.const import (
     CONF_ENABLE_CONTROL,
-    TOU_SLOT_TABLE_ADDRESS,
     TOU_SLOT_REGISTERS,
+    TOU_SLOT_TABLE_ADDRESS,
     TOU_TYPE_BYTE_OFFSET,
 )
 
-from .helpers import setup_entry
+from .helpers import Dongle, setup_entry
 
 # Entity ids for the two configured groups in the fake-slave seed
 # (g1 discharge ON, g2 charge OFF). Groups 3-8 are empty in the seed
@@ -67,11 +77,7 @@ def _write_group(dongle, number: int, regs: list[int]) -> None:
 
 
 async def _refresh_slow(hass, entry) -> None:
-    """One explicit slow-tier cycle + let dispatched tasks settle.
-
-    ``entry=None`` skips the refresh (task settling only) — for
-    assertions that only need dispatched coroutines to run.
-    """
+    """One explicit slow-tier cycle + let dispatched tasks settle."""
     if entry is not None:
         await entry.runtime_data.slow.async_refresh()
     await hass.async_block_till_done()
@@ -85,27 +91,18 @@ async def _settle(hass, entry, polls: int = 1) -> None:
 
 def _writes_to(dongle, address: int) -> list[int]:
     """The values the fake slave received for one register."""
-    return [values[0] for unit, addr, values in dongle.slave.received_writes if addr == address]
+    return [values[0] for _unit, addr, values in dongle.slave.received_writes if addr == address]
 
 
 def _fast_writes(entry) -> None:
-    """Test-only: shrink the write path's verify/retry pauses.
-
-    Production defaults are 2 s verify + 60 s retry (the cooldown); a
-    PHACC test must not sleep through them. The attributes are the
-    injectable timing hooks control.py exposes by constructor.
-    """
+    """Test-only: shrink the write path's verify/retry pauses."""
     control = entry.runtime_data.control
     control._verify_delay = 0.01
     control._retry_delay = 0.01
 
 
 def _attach_notification_capture(hass):
-    """Capture the persistent-notification dispatcher signal.
-
-    Returns ``(messages, unsub)`` where messages collects every
-    notification dict the integration publishes.
-    """
+    """Capture the persistent-notification dispatcher signal synchronously."""
     from homeassistant.components.persistent_notification import (
         SIGNAL_PERSISTENT_NOTIFICATIONS_UPDATED,
     )
@@ -113,7 +110,9 @@ def _attach_notification_capture(hass):
 
     captured: list[dict] = []
 
+    @callback
     def _capture(update_type, changed):
+        del update_type
         captured.extend(changed.values())
 
     unsub = async_dispatcher_connect(
@@ -161,9 +160,6 @@ class TestSwitchState:
         assert hass.states.get("switch.inverter_tou_group_2_lever").state == "off"
 
     async def test_state_follows_app_side_arm_change(self, hass, dongle):
-        """The app (or SEMS) disarms g1 on the device: the switch follows
-        on the next slow poll — no event, no notification (arm changes
-        are invisible to discovery by design)."""
         entry = await setup_entry(hass, dongle, enable_control=True)
         _fast_writes(entry)
         disarmed = list(G1_REGS)
@@ -187,10 +183,26 @@ class TestSwitchWrites:
             {"entity_id": "switch.inverter_tou_group_2_lever"},
             blocking=True,
         )
-        # g2 is OFF (0x067F, type 6, daily): ON word = 0xF97F, week bits kept.
         assert _writes_to(dongle, G2_TYPE_ADDR) == [0xF97F]
-        await _refresh_slow(hass, entry)
+        await hass.async_block_till_done()
         assert hass.states.get("switch.inverter_tou_group_2_lever").state == "on"
+
+    async def test_post_write_refreshes_switch_state_immediately(
+        self, hass, dongle
+    ):
+        """After a verified write, the switch reflects ON without manual slow refresh."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        assert hass.states.get("switch.inverter_tou_group_2_lever").state == "off"
+        await hass.services.async_call(
+            "switch",
+            "turn_on",
+            {"entity_id": "switch.inverter_tou_group_2_lever"},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get("switch.inverter_tou_group_2_lever").state == "on"
+        assert hass.states.get("sensor.inverter_tou_group_2").state.startswith("ON · ")
 
     async def test_turn_off_writes_disabled_word(self, hass, dongle):
         entry = await setup_entry(hass, dongle, enable_control=True)
@@ -201,9 +213,8 @@ class TestSwitchWrites:
             {"entity_id": "switch.inverter_tou_group_1_lever"},
             blocking=True,
         )
-        # g1 is ON (0xF97F): OFF word = 0x067F.
         assert _writes_to(dongle, G1_TYPE_ADDR) == [0x067F]
-        await _refresh_slow(hass, entry)
+        await hass.async_block_till_done()
         assert hass.states.get("switch.inverter_tou_group_1_lever").state == "off"
 
     async def test_custom_week_bits_are_preserved(self, hass, dongle):
@@ -212,7 +223,7 @@ class TestSwitchWrites:
         armed = list(G1_REGS)
         armed[2] = 0xF902  # ON, bit1 (Tue) only
         _write_group(dongle, 1, armed)
-        await _refresh_slow(hass, entry)
+        # Intentionally do NOT refresh slow tier first: write_lever reads fresh.
         await hass.services.async_call(
             "switch",
             "turn_off",
@@ -239,8 +250,6 @@ class TestSwitchWrites:
         assert _writes_to(dongle, G2_TYPE_ADDR) == [0xFC7F]
 
     async def test_control_off_means_zero_writes(self, hass, dongle):
-        """Belt-and-braces: with control off nothing can even be called
-        (no platform), and the slave sees no FC16 at all."""
         await setup_entry(hass, dongle)
         assert dongle.slave.received_writes == []
 
@@ -257,13 +266,13 @@ class TestGuardSemantics:
                 "goodwe_eha", "set_tou_group",
                 {"group": 2, "enabled": True}, blocking=True,
             )
-            await hass.services.async_call(
-                "goodwe_eha", "set_tou_group",
-                {"group": 2, "enabled": False}, blocking=True,
-            )
+            with pytest.raises(ServiceValidationError):
+                await hass.services.async_call(
+                    "goodwe_eha", "set_tou_group",
+                    {"group": 2, "enabled": False}, blocking=True,
+                )
         finally:
             unsub()
-        # One write went out; the second hit the 60 s per-register cooldown.
         assert _writes_to(dongle, G2_TYPE_ADDR) == [0xF97F]
         assert any("cooldown" in m["message"].lower() for m in messages)
 
@@ -271,17 +280,15 @@ class TestGuardSemantics:
         entry = await setup_entry(hass, dongle, enable_control=True)
         _fast_writes(entry)
         guard = entry.runtime_data.control.guard
-        # Spend the daily budget without touching the wire. Record on
-        # the G2 address so the G1-targeted call below reaches the
-        # budget check (a G1 stamp would trip the cooldown first).
         for _ in range(guard._budget):
             guard.record(G2_TYPE_ADDR)
         messages, unsub = _attach_notification_capture(hass)
         try:
-            await hass.services.async_call(
-                "goodwe_eha", "set_tou_group",
-                {"group": 1, "enabled": False}, blocking=True,
-            )
+            with pytest.raises(ServiceValidationError):
+                await hass.services.async_call(
+                    "goodwe_eha", "set_tou_group",
+                    {"group": 1, "enabled": False}, blocking=True,
+                )
         finally:
             unsub()
         assert _writes_to(dongle, G1_TYPE_ADDR) == []
@@ -290,51 +297,100 @@ class TestGuardSemantics:
     async def test_verify_mismatch_marks_unavailable_then_recovers(
         self, hass, dongle
     ):
-        """Write-then-verify failure: unavailable + notification, no blind
-        retry; a later successful write recovers the switch."""
+        """Write-then-verify failure: unavailable + dedicated notification ID,
+        no blind retry; next slow poll recovers observationally and routine
+        rejections never overwrite the mismatch notification."""
         entry = await setup_entry(hass, dongle, enable_control=True)
         _fast_writes(entry)
         messages, unsub = _attach_notification_capture(hass)
         try:
-            # "ignore": the slave answers success but never updates the
-            # store — the suspected SEMS/cloud-revert signature.
             dongle.slave.write_mode = "ignore"
-            await hass.services.async_call(
-                "switch", "turn_on",
-                {"entity_id": "switch.inverter_tou_group_2_lever"},
-                blocking=True,
-            )
+            with pytest.raises(HomeAssistantError):
+                await hass.services.async_call(
+                    "switch", "turn_on",
+                    {"entity_id": "switch.inverter_tou_group_2_lever"},
+                    blocking=True,
+                )
             assert len(_writes_to(dongle, G2_TYPE_ADDR)) == 1  # no blind retry
             assert hass.states.get("switch.inverter_tou_group_2_lever").state == "unavailable"
-            assert any("stick" in m["message"].lower() for m in messages)
+            mismatch_notes = [
+                m for m in messages
+                if m["notification_id"] == NOTIFICATION_ID_CONTROL_MISMATCH
+            ]
+            assert mismatch_notes
+            assert "stick" in mismatch_notes[0]["message"].lower()
+
+            # A routine cooldown rejection uses the separate notification ID.
+            with pytest.raises(ServiceValidationError):
+                await hass.services.async_call(
+                    "goodwe_eha", "set_tou_group",
+                    {"group": 2, "enabled": True}, blocking=True,
+                )
+            stored = hass.data["persistent_notification"]
+            assert NOTIFICATION_ID_CONTROL_MISMATCH in stored
+            assert NOTIFICATION_ID_CONTROL_WRITE in stored
 
             dongle.slave.write_mode = "ok"
-            # Recovery is observational, not a re-write (no blind
-            # retry): the next slow poll lands, the mismatch mark is
-            # stale, and the switch shows the register truth — still
-            # OFF, because the ignored arm never stuck.
             await _settle(hass, entry, 1)
             assert hass.states.get("switch.inverter_tou_group_2_lever").state == "off"
         finally:
             unsub()
 
+    async def test_service_verify_mismatch_marks_switch_unavailable(
+        self, hass, dongle
+    ):
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        dongle.slave.write_mode = "ignore"
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                "goodwe_eha", "set_tou_group",
+                {"group": 2, "enabled": True}, blocking=True,
+            )
+        assert hass.states.get("switch.inverter_tou_group_2_lever").state == "unavailable"
+        dongle.slave.write_mode = "ok"
+        await _settle(hass, entry, 1)
+        assert hass.states.get("switch.inverter_tou_group_2_lever").state == "off"
+
     async def test_wire_failure_not_notified_twice(self, hass, dongle):
-        """A transport failure retries once then notifies once (the write
-        path owns the notification); the switch stays available."""
+        """A transient FC16 timeout retries once then notifies once."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        entry.runtime_data.client._timeout = 0.05
+        if entry.runtime_data.client._client is not None:
+            entry.runtime_data.client._client.comm_params.timeout_connect = 0.05
+        messages, unsub = _attach_notification_capture(hass)
+        try:
+            dongle.slave.write_mode = "silent"
+            with pytest.raises(HomeAssistantError):
+                await hass.services.async_call(
+                    "switch", "turn_on",
+                    {"entity_id": "switch.inverter_tou_group_2_lever"},
+                    blocking=True,
+                )
+            assert len(_writes_to(dongle, G2_TYPE_ADDR)) == 2
+            failed = [m for m in messages if "failed twice" in m["message"].lower()]
+            assert len(failed) == 1
+            assert hass.states.get("switch.inverter_tou_group_2_lever").state != "unavailable"
+        finally:
+            unsub()
+
+    async def test_protocol_rejection_fails_fast_without_retry(self, hass, dongle):
+        """Deterministic EXC2 rejection fails in 1 attempt (no retry sleep)."""
         entry = await setup_entry(hass, dongle, enable_control=True)
         _fast_writes(entry)
         messages, unsub = _attach_notification_capture(hass)
         try:
             dongle.slave.write_mode = "exc"
-            await hass.services.async_call(
-                "switch", "turn_on",
-                {"entity_id": "switch.inverter_tou_group_2_lever"},
-                blocking=True,
-            )
-            # Two attempts (one retry), one notification from the path.
-            assert len(_writes_to(dongle, G2_TYPE_ADDR)) == 2
-            failed = [m for m in messages if "failed twice" in m["message"].lower()]
-            assert len(failed) == 1
+            with pytest.raises(HomeAssistantError):
+                await hass.services.async_call(
+                    "switch", "turn_on",
+                    {"entity_id": "switch.inverter_tou_group_2_lever"},
+                    blocking=True,
+                )
+            assert len(_writes_to(dongle, G2_TYPE_ADDR)) == 1
+            rejected = [m for m in messages if "rejected by device" in m["message"].lower()]
+            assert len(rejected) == 1
             assert hass.states.get("switch.inverter_tou_group_2_lever").state != "unavailable"
         finally:
             unsub()
@@ -351,12 +407,23 @@ class TestService:
             {"group": 2, "enabled": True}, blocking=True,
         )
         assert _writes_to(dongle, G2_TYPE_ADDR) == [0xF97F]
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                "goodwe_eha", "set_tou_group",
+                {"group": 2, "enabled": False}, blocking=True,
+            )
+        assert _writes_to(dongle, G2_TYPE_ADDR) == [0xF97F]
+
+    async def test_idempotent_service_write_is_noop(self, hass, dongle):
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        # g1 is already ON (0xF97F); requesting enabled=True sends zero FC16s.
         await hass.services.async_call(
             "goodwe_eha", "set_tou_group",
-            {"group": 2, "enabled": False}, blocking=True,
+            {"group": 1, "enabled": True}, blocking=True,
         )
-        # Second call within the cooldown is rejected, not written.
-        assert _writes_to(dongle, G2_TYPE_ADDR) == [0xF97F]
+        assert dongle.slave.received_writes == []
+        assert entry.runtime_data.control.guard.writes_used == 0
 
     async def test_service_rejects_unconfigured_group_with_notification(
         self, hass, dongle
@@ -364,10 +431,11 @@ class TestService:
         await setup_entry(hass, dongle, enable_control=True)
         messages, unsub = _attach_notification_capture(hass)
         try:
-            await hass.services.async_call(
-                "goodwe_eha", "set_tou_group",
-                {"group": 5, "enabled": True}, blocking=True,
-            )
+            with pytest.raises(ServiceValidationError):
+                await hass.services.async_call(
+                    "goodwe_eha", "set_tou_group",
+                    {"group": 5, "enabled": True}, blocking=True,
+                )
         finally:
             unsub()
         assert dongle.slave.received_writes == []
@@ -380,10 +448,11 @@ class TestService:
         await _refresh_slow(hass, entry)
         messages, unsub = _attach_notification_capture(hass)
         try:
-            await hass.services.async_call(
-                "goodwe_eha", "set_tou_group",
-                {"group": 1, "enabled": True}, blocking=True,
-            )
+            with pytest.raises(ServiceValidationError):
+                await hass.services.async_call(
+                    "goodwe_eha", "set_tou_group",
+                    {"group": 1, "enabled": True}, blocking=True,
+                )
         finally:
             unsub()
         assert dongle.slave.received_writes == []
@@ -393,17 +462,18 @@ class TestService:
         await setup_entry(hass, dongle)
         messages, unsub = _attach_notification_capture(hass)
         try:
-            await hass.services.async_call(
-                "goodwe_eha", "set_tou_group",
-                {"group": 1, "enabled": True}, blocking=True,
-            )
+            with pytest.raises(ServiceValidationError):
+                await hass.services.async_call(
+                    "goodwe_eha", "set_tou_group",
+                    {"group": 1, "enabled": True}, blocking=True,
+                )
         finally:
             unsub()
         assert dongle.slave.received_writes == []
         assert any("control" in m["message"].lower() for m in messages)
 
-    @pytest.mark.parametrize("group", [0, 9])
-    async def test_service_schema_rejects_out_of_range(self, hass, dongle, group):
+    @pytest.mark.parametrize("group", [0, 9, True, 1.5])
+    async def test_service_schema_rejects_invalid_group(self, hass, dongle, group):
         await setup_entry(hass, dongle, enable_control=True)
         with pytest.raises(Exception):
             await hass.services.async_call(
@@ -420,6 +490,35 @@ class TestService:
                 {"group": 1}, blocking=True,
             )
 
+    async def test_service_multi_entry_targeting_and_ambiguity(self, hass, dongle):
+        dongle2 = Dongle()
+        await dongle2.start()
+        try:
+            entry1 = await setup_entry(hass, dongle, enable_control=True)
+            entry2 = await setup_entry(hass, dongle2, enable_control=True)
+            _fast_writes(entry1)
+            _fast_writes(entry2)
+
+            # Ambiguous without entry_id when two control entries are loaded.
+            with pytest.raises(ServiceValidationError, match="multiple"):
+                await hass.services.async_call(
+                    "goodwe_eha", "set_tou_group",
+                    {"group": 2, "enabled": True}, blocking=True,
+                )
+            assert dongle.slave.received_writes == []
+            assert dongle2.slave.received_writes == []
+
+            # Targeting entry2 writes only to dongle2.
+            await hass.services.async_call(
+                "goodwe_eha", "set_tou_group",
+                {"group": 2, "enabled": True, "entry_id": entry2.entry_id},
+                blocking=True,
+            )
+            assert dongle.slave.received_writes == []
+            assert _writes_to(dongle2, G2_TYPE_ADDR) == [0xF97F]
+        finally:
+            await dongle2.close()
+
 
 class TestAutoAddWiring:
     """Watchdog-confirmed groups appear at runtime; cleared groups go
@@ -432,23 +531,27 @@ class TestAutoAddWiring:
         _fast_writes(entry)
         assert hass.states.get("switch.inverter_tou_group_3_lever") is None
         _write_group(dongle, 3, G3_REGS)
-        await _settle(hass, entry, 3)  # watchdog debounce: 3 confirming polls
+        # Debounce: switch must NOT appear on polls 1 or 2.
+        await _settle(hass, entry, 1)
+        assert hass.states.get("switch.inverter_tou_group_3_lever") is None
+        await _settle(hass, entry, 1)
+        assert hass.states.get("switch.inverter_tou_group_3_lever") is None
+        await _settle(hass, entry, 1)  # poll 3 confirms
         switch = hass.states.get("switch.inverter_tou_group_3_lever")
         sensor = hass.states.get("sensor.inverter_tou_group_3")
         assert switch is not None
         assert sensor is not None
-        assert switch.state == "on"  # G3 seed type byte 0xF9 = armed
-        # Toggling the new lever must NOT bypass the guards: g3's type
-        # byte (47561) is outside the field-proven writable whitelist
-        # ({47549, 47555} — #18's dead-region lesson), so the write is
-        # rejected with a notification and never reaches the device.
-        notifications, _unsub = _attach_notification_capture(hass)
-        await hass.services.async_call(
-            "switch", "turn_off",
-            {"entity_id": "switch.inverter_tou_group_3_lever"},
-            blocking=True,
-        )
-        await _settle(hass, None, 2)
+        assert switch.state == "on"
+        notifications, unsub = _attach_notification_capture(hass)
+        try:
+            with pytest.raises(HomeAssistantError):
+                await hass.services.async_call(
+                    "switch", "turn_off",
+                    {"entity_id": "switch.inverter_tou_group_3_lever"},
+                    blocking=True,
+                )
+        finally:
+            unsub()
         g3_type_addr = (
             TOU_SLOT_TABLE_ADDRESS + 2 * TOU_SLOT_REGISTERS + TOU_TYPE_BYTE_OFFSET
         )
@@ -468,11 +571,10 @@ class TestAutoAddWiring:
         _write_group(dongle, 2, [0x0000] * 6)
         await _settle(hass, entry, 3)
         state = hass.states.get("switch.inverter_tou_group_2_lever")
-        assert state is not None  # entity retained — no registry surgery
+        assert state is not None
         assert state.state == "unavailable"
         ent_reg = er.async_get(hass)
         assert ent_reg.async_get("switch.inverter_tou_group_2_lever") is not None
-        # The other group is untouched.
         assert hass.states.get("switch.inverter_tou_group_1_lever").state == "on"
 
     async def test_recleared_group_switch_returns(self, hass, dongle):
@@ -494,9 +596,76 @@ class TestAutoAddWiring:
         _fast_writes(entry)
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
-        # Platform entities are removed on unload; their states go
-        # unavailable-restored (registry entries survive — the same
-        # contract as every config-entry platform).
         for entity_id in SWITCH_ENTITY_IDS:
             state = hass.states.get(entity_id)
             assert state is None or state.state == "unavailable"
+
+
+class TestReconfigurePlatformLifecycle:
+    """loaded_platforms snapshot keeps unload/reload accurate across reconfigure."""
+
+    async def test_reconfigure_disable_control_unloads_switch_platform_and_reenable_works(
+        self, hass, dongle
+    ):
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        assert hass.states.get("switch.inverter_tou_group_1_lever").state == "on"
+
+        # Disable control via reconfigure: switch platform must unload cleanly.
+        result = await entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "host": dongle.host,
+                "port": dongle.port,
+                "unit_id": 247,
+                CONF_ENABLE_CONTROL: False,
+            },
+        )
+        await hass.async_block_till_done()
+        assert result["reason"] == "reconfigure_successful"
+        state_after_disable = hass.states.get("switch.inverter_tou_group_1_lever")
+        assert state_after_disable is None or state_after_disable.state == "unavailable"
+
+        # Re-enable control: switch returns and writes work again.
+        result = await entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "host": dongle.host,
+                "port": dongle.port,
+                "unit_id": 247,
+                CONF_ENABLE_CONTROL: True,
+            },
+        )
+        await hass.async_block_till_done()
+        assert result["reason"] == "reconfigure_successful"
+        _fast_writes(entry)
+        assert hass.states.get("switch.inverter_tou_group_1_lever").state == "on"
+        await hass.services.async_call(
+            "switch", "turn_off",
+            {"entity_id": "switch.inverter_tou_group_1_lever"},
+            blocking=True,
+        )
+        assert _writes_to(dongle, G1_TYPE_ADDR) == [0x067F]
+
+    async def test_reconfigure_enable_control_with_switch_component_loaded_no_warning(
+        self, hass, dongle, caplog
+    ):
+        assert await async_setup_component(hass, "switch", {})
+        entry = await setup_entry(hass, dongle, enable_control=False)
+        caplog.clear()
+        result = await entry.start_reconfigure_flow(hass)
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "host": dongle.host,
+                "port": dongle.port,
+                "unit_id": 247,
+                CONF_ENABLE_CONTROL: True,
+            },
+        )
+        await hass.async_block_till_done()
+        assert not any(
+            "Ignored unload request" in rec.message for rec in caplog.records
+        )
+        assert hass.states.get("switch.inverter_tou_group_1_lever").state == "on"

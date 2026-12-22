@@ -265,6 +265,8 @@ class FakeGoodWeSlave:
         for writer in list(self._connections):
             with contextlib.suppress(Exception):
                 writer.close()
+                if writer.transport is not None:
+                    writer.transport.abort()
         self._connections.clear()
         with contextlib.suppress(Exception):
             await self._server.wait_closed()
@@ -350,7 +352,7 @@ class FakeGoodWeSlave:
             int.from_bytes(pdu[6 + 2 * i : 8 + 2 * i], "big") for i in range(count)
         )
         self.received_writes.append((unit_id, address, values))
-        if self.mode == "silent":
+        if self.mode == "silent" or self.write_mode == "silent":
             return None
         if self.write_mode == "exc":
             # EXC2 illegal data address — the device refuses the write.

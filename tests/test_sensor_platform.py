@@ -57,9 +57,15 @@ ALL_ENTITY_IDS = [
 class TestDeviceAndEntityShape:
     """Three devices carrying the ticket #2/#4 fast/slow tier entities."""
 
-    async def test_three_devices_with_correct_identity_and_via_device(self, hass, dongle):
+    async def test_three_devices_with_correct_identity_and_via_device(
+        self, hass, dongle, caplog
+    ):
         entry = await setup_entry(hass, dongle)
         dev_reg = dr.async_get(hass)
+
+        assert not any(
+            "deprecated `via_device`" in rec.message for rec in caplog.records
+        )
 
         inverter = dev_reg.async_get_device_by_identifier(
             (DOMAIN, f"{entry.entry_id}_inverter"), entry.entry_id

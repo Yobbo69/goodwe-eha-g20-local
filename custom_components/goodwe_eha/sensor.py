@@ -80,6 +80,7 @@ from .const import (
     BATTERY_CURRENT_ADDRESS,
     BATTERY_MIN_SOC_CONFIG_ADDRESS,
     BATTERY_MODE_ADDRESS,
+    BATTERY_MODEL,
     BATTERY_POWER_ADDRESS,
     BMS_MAX_CHARGE_CURRENT_ADDRESS,
     BMS_MAX_DISCHARGE_CURRENT_ADDRESS,
@@ -89,6 +90,7 @@ from .const import (
     DIAGNOSTIC_ADDRESSES,
     DIAGNOSTIC_UNDOCUMENTED_NOTE,
     DOMAIN,
+    INVERTER_MODEL,
     EMS_FALLBACK_MODE_ADDRESS,
     EMS_MODE_A_ADDRESS,
     EMS_MODE_B_ADDRESS,
@@ -229,9 +231,7 @@ from .tou import SlotGroup
 # Coordinators handle all polling, so no entity-level parallel updates needed.
 PARALLEL_UPDATES = 0
 
-# Device models per ADR-0002 / field hardware.
-BATTERY_MODEL = "GW9.0-BAT-D-G20"
-INVERTER_MODEL = "GW9.999K-EHA-G20"
+# Device models imported from const.py (shared with __init__.py).
 _ROLE_MODELS = {"battery": BATTERY_MODEL, "inverter": INVERTER_MODEL}
 
 
@@ -256,7 +256,10 @@ def _device_info(entry: GoodWeEhaConfigEntry, role: str) -> DeviceInfo:
         model=_ROLE_MODELS.get(role),
     )
     if role != "inverter":
-        info["via_device"] = (DOMAIN, f"{entry.entry_id}_inverter")
+        runtime = getattr(entry, "runtime_data", None)
+        inverter_device_id = getattr(runtime, "inverter_device_id", None)
+        if inverter_device_id is not None:
+            info["via_device_id"] = inverter_device_id
     return info
 
 
@@ -1081,7 +1084,9 @@ class TouSensorManager:
 
     def _sync(self) -> None:
         """Ensure every configured group has a sensor (never removes)."""
-        data = self._coordinator.data
+        if not self._coordinator.last_update_success:
+            return
+        data = self._coordinator.serveable_data
         if not data:
             return
         groups: list[SlotGroup] | None = data.get(DATA_KEY_TOU_SLOTS)

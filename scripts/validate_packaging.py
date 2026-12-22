@@ -432,6 +432,9 @@ def main() -> int:
     # ---- 7. translations parity with hassfest -----------------------------
     _validate_translations(integ_dir)
 
+    # ---- 8. services.yaml validation (hassfest services parity) -----------
+    _validate_services(integ_dir)
+
     failed = [label for ok, label in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")
     if failed:
@@ -441,6 +444,36 @@ def main() -> int:
         return 1
     print("ALL CHECKS PASSED")
     return 0
+
+
+def _validate_services(integ_dir: pathlib.Path) -> None:
+    import yaml
+    from homeassistant.helpers import selector as ha_selector
+
+    services_path = integ_dir / "services.yaml"
+    if not services_path.is_file():
+        check(False, "services.yaml: file present")
+        return
+    check(True, "services.yaml: file present")
+    data = yaml.safe_load(services_path.read_text(encoding="utf-8"))
+    svc = data.get("set_tou_group") if isinstance(data, dict) else None
+    has_fields = isinstance(svc, dict) and isinstance(svc.get("fields"), dict)
+    check(has_fields, "services.yaml: set_tou_group defines fields mapping")
+    if not has_fields:
+        return
+    bad_selectors: list[str] = []
+    for field_name, field_def in svc["fields"].items():
+        if not isinstance(field_def, dict) or "selector" not in field_def:
+            continue
+        try:
+            ha_selector.validate_selector(field_def["selector"])
+        except Exception as err:  # noqa: BLE001
+            bad_selectors.append(f"{field_name}: {err}")
+    check(
+        not bad_selectors,
+        "services.yaml: field selectors pass HA selector.validate_selector",
+        f"{bad_selectors}" if bad_selectors else "",
+    )
 
 
 if __name__ == "__main__":

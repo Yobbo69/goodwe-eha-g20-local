@@ -165,8 +165,8 @@ class GoodWeModbusClient:
         TCP stream stays healthy for the read tiers either way). Never uses
         any other function code.
         """
-        if not 0 <= value <= 0xFFFF:
-            raise GoodWeModbusError(f"register value out of U16 range: {value}")
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 0xFFFF:
+            raise GoodWeModbusError(f"register value out of U16 range: {value!r}")
         async with self._lock:
             client = self._client
             if client is None or not client.connected:
