@@ -21,6 +21,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 
 from .const import (
+    CONF_ENABLE_CONTROL,
     CONF_FAST_SCAN_INTERVAL,
     CONF_HOST,
     CONF_PORT,
@@ -76,7 +77,7 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle reconfiguration of host, port, or unit id without losing history."""
+        """Handle reconfiguration of host, port, unit id, or control opt-in."""
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -99,7 +100,7 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                self._schema(), user_input or entry.data
+                self._schema(include_control=True), user_input or entry.data
             ),
             errors=errors,
         )
@@ -134,20 +135,28 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
             await client.close()
 
     @staticmethod
-    def _schema() -> probatio.Schema:
-        return probatio.Schema(
-            {
-                probatio.Required(CONF_HOST): probatio.All(
-                    str, probatio.Strip, probatio.Length(min=1)
-                ),
-                probatio.Optional(CONF_PORT, default=DEFAULT_PORT): probatio.All(
-                    probatio.Coerce(int), probatio.Range(min=1, max=65535)
-                ),
-                probatio.Optional(CONF_UNIT_ID, default=DEFAULT_UNIT_ID): probatio.All(
-                    probatio.Coerce(int), probatio.Range(min=1, max=247)
-                ),
-            }
-        )
+    def _schema(*, include_control: bool = False) -> probatio.Schema:
+        fields: dict[Any, Any] = {
+            probatio.Required(CONF_HOST): probatio.All(
+                str, probatio.Strip, probatio.Length(min=1)
+            ),
+            probatio.Optional(CONF_PORT, default=DEFAULT_PORT): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=65535)
+            ),
+            probatio.Optional(CONF_UNIT_ID, default=DEFAULT_UNIT_ID): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=247)
+            ),
+        }
+        if include_control:
+            # Ticket #15: the control opt-in (default false) lives in
+            # entry.data; flipping it reloads the entry, which spawns or
+            # tears down the control surface (guarded write path + the
+            # slot-table poll hook). The initial-setup form stays
+            # connection-only: control is an explicit reconfigure decision.
+            fields[probatio.Optional(CONF_ENABLE_CONTROL, default=False)] = (
+                probatio.Boolean()
+            )
+        return probatio.Schema(fields)
 
 
 class GoodWeEhaOptionsFlow(OptionsFlowWithReload):

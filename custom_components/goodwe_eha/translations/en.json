@@ -12,11 +12,12 @@
       },
       "reconfigure": {
         "title": "Reconfigure GoodWe EHA G20",
-        "description": "Update the dongle connection details without losing entity history.",
+        "description": "Update the dongle connection details or the control opt-in without losing entity history.",
         "data": {
           "host": "Dongle IP address",
           "port": "Modbus TCP port",
-          "unit_id": "Modbus unit id"
+          "unit_id": "Modbus unit id",
+          "enable_control": "Enable control (guarded writes to the inverter; default off)"
         }
       }
     },
@@ -236,6 +237,36 @@
       },
       "inverter_tou_master_switch": {
         "name": "TOU Master Switch"
+      },
+      "inverter_max_grid_charge_power_raw": {
+        "name": "Max Grid Charge Power (Raw)"
+      },
+      "inverter_parallel_strong_charge_raw": {
+        "name": "Parallel Strong Charge (Raw)"
+      },
+      "tou_group_1": {
+        "name": "TOU Group 1"
+      },
+      "tou_group_2": {
+        "name": "TOU Group 2"
+      },
+      "tou_group_3": {
+        "name": "TOU Group 3"
+      },
+      "tou_group_4": {
+        "name": "TOU Group 4"
+      },
+      "tou_group_5": {
+        "name": "TOU Group 5"
+      },
+      "tou_group_6": {
+        "name": "TOU Group 6"
+      },
+      "tou_group_7": {
+        "name": "TOU Group 7"
+      },
+      "tou_group_8": {
+        "name": "TOU Group 8"
       },
       "battery_capacity_config_raw": {
         "name": "Capacity Config (Raw)"
