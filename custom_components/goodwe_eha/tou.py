@@ -39,9 +39,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .const import TOU_SLOT_REGISTERS, TOU_GROUPS_TOTAL
+from .const import (
+    TOU_GROUPS_TOTAL,
+    TOU_SLOT_REGISTERS,
+    TOU_SLOT_TABLE_ADDRESS,
+    TOU_TYPE_BYTE_OFFSET,
+)
 
 _UINT16_MAX = 0xFFFF
+
+
+def type_byte_address(group_number: int) -> int:
+    """The +2 mode-register address of one time group (the lever)."""
+    return (
+        TOU_SLOT_TABLE_ADDRESS
+        + (group_number - 1) * TOU_SLOT_REGISTERS
+        + TOU_TYPE_BYTE_OFFSET
+    )
 
 _DAY_NAMES = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 _MONTH_NAMES = (

@@ -20,15 +20,14 @@ Two layers, one module:
   persistent notifications (cleared groups), and summary-sensor
   exposure (newly configured groups).
 
-Split note (the ticket asked for it): #15 shipped ``SlotTablePoller``
-as "the watchdog's hook", but #16 rides the SLOW TIER instead — the
-summary sensors need an unconditional table read anyway (read-back is
-the ticket's goal, not control), the ~10 s slow cadence is what makes
-the ticket's "~30 s" debounce arithmetic work, and the poller's 12-
-register/60 s scope cannot discover groups 3-8. The slow tier is the
-existing poller, so no second poller is invented and the write path is
-never touched (the kill-criteria concern). ``SlotTablePoller`` stays
-shipped as the control-gated hook for #17's write-verify freshness.
+Split note: #15 originally shipped ``SlotTablePoller`` as "the
+watchdog's hook", but #16 rides the SLOW TIER instead — the summary
+sensors need an unconditional table read anyway (read-back is the
+ticket's goal, not control), the ~10 s slow cadence is what makes the
+ticket's "~30 s" debounce arithmetic work, and the poller's
+12-register/60 s scope cannot discover groups 3-8. ``SlotTablePoller``
+has been retired since nothing consumed it; the slow tier is the sole
+poller.
 """
 
 from __future__ import annotations
@@ -93,10 +92,13 @@ class SlotTableWatchdog:
         self._confirmations = confirmations
         self._confirmed: dict[int, SlotGroup | None] = {}
         self._pending: dict[int, int] = {}
+        self._pending_key: dict[int, tuple | None] = {}
         self._seeded = False
 
     def evaluate(self, groups: list[SlotGroup]) -> list[WatchdogAction]:
         """Diff one poll's decoded groups against the confirmed state."""
+        if not groups:
+            return []
         actions: list[WatchdogAction] = []
         for group in groups:
             number = group.number
@@ -111,8 +113,16 @@ class SlotTableWatchdog:
             )
             if current_key == confirmed_key:
                 self._pending[number] = 0
+                self._pending_key.pop(number, None)
                 continue
-            self._pending[number] = self._pending.get(number, 0) + 1
+            if (
+                number in self._pending_key
+                and self._pending_key[number] == current_key
+            ):
+                self._pending[number] = self._pending.get(number, 0) + 1
+            else:
+                self._pending_key[number] = current_key
+                self._pending[number] = 1
             if self._pending[number] >= self._confirmations:
                 actions.append(
                     WatchdogAction(
@@ -124,6 +134,7 @@ class SlotTableWatchdog:
                 )
                 self._confirmed[number] = current
                 self._pending[number] = 0
+                self._pending_key.pop(number, None)
         self._seeded = True
         return actions
 
@@ -203,7 +214,9 @@ class TouWatchdogBridge:
 
     def _handle_update(self) -> None:
         """One slow-tier update: evaluate, then dispatch (sync-safe)."""
-        data = self._coordinator.data
+        if not self._coordinator.last_update_success:
+            return
+        data = self._coordinator.serveable_data
         if not data:
             return
         groups: list[SlotGroup] | None = data.get(DATA_KEY_TOU_SLOTS)
@@ -257,8 +270,8 @@ class TouWatchdogBridge:
                     await self._notify(message)
 
     def _find_group(self, number: int) -> SlotGroup | None:
-        """The current decoded group by number, from the last data."""
-        data = self._coordinator.data
+        """The current decoded group by number, from the last serveable data."""
+        data = self._coordinator.serveable_data
         if not data:
             return None
         groups: list[SlotGroup] | None = data.get(DATA_KEY_TOU_SLOTS)

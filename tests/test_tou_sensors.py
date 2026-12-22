@@ -277,8 +277,10 @@ class TestWatchdogBridge:
         from homeassistant.components.persistent_notification import (
             SIGNAL_PERSISTENT_NOTIFICATIONS_UPDATED,
         )
+        from homeassistant.core import callback
         from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+        @callback
         def _capture(update_type, changed):
             notifications.extend(changed.values())
 
@@ -298,6 +300,27 @@ class TestWatchdogBridge:
         assert events[0].data["new"] is None
         # And the sensor went unavailable (data-driven, never deleted).
         assert hass.states.get("sensor.inverter_tou_group_2").state == "unavailable"
+
+    async def test_failed_slow_polls_do_not_replay_stale_watchdog_data(
+        self, hass, dongle
+    ):
+        """Failure #1 and failure #3 notify listeners with stale data; watchdog ignores them."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        events: list = []
+        hass.bus.async_listen(EVENT_TOU_GROUP_CHANGED, events.append)
+
+        # Single transient poll with group 4 configured (pending 1/3).
+        _write_group(dongle, 4, G3_REGS)
+        await _refresh_slow(hass, entry)
+        assert events == []
+
+        # Outage: 3 consecutive failures fire listeners on #1 and #3.
+        # If stale coordinator.data were replayed, pending would hit 3/3.
+        dongle.slave.registers.pop(35187, None)
+        for _ in range(3):
+            await _refresh_slow(hass, entry)
+        assert entry.runtime_data.slow.last_update_success is False
+        assert events == []
 
     async def test_type_byte_change_is_invisible(self, hass, dongle):
         """Arm-state reflection is lagged — discovery must not key on it."""

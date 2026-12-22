@@ -36,13 +36,14 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
 )
 
-from .control import ControlWritePath, SlotTablePoller
+from .control import ControlWritePath
 from .const import (
     BACKUP_LOAD_POWER_ADDRESS,
     BATTERY_BLOCK_ADDRESS,
@@ -458,7 +459,7 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
       * 35103 x16  — PV block: PV1-4 V/I (x0.1), MPPT1-4 power (uint32 W)
       * 35121 x15  — per-phase block: R/S/T V (x0.1), I (x0.1),
                      freq (x0.01), power (int32 W)
-      * 35169 x4   — backup + total load power (RAW-ONLY int32)
+      * 35169 x4   — backup load power (S32 W, promoted) + total load power (RAW-ONLY int32)
       * 35187 x1   — inverter work mode (enum)
       * 36015 x12  — meter block: energy sell/buy (float32), power
                      R/S/T/total (int32 W)
@@ -466,7 +467,7 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
       * 37004 x5   — BMS block: max charge/discharge current (RAW-ONLY),
                      SOC (validated 0..100), SOH (%)
       * 37076 x1   — BMS rated capacity (RAW-ONLY uint16)
-      * 37080 x2   — BMS power (RAW-ONLY)
+      * 37080 x2   — BMS power (S32 W, promoted)
 
     Ticket #5 config/status batches (read-only; exact addresses only,
     every address answered the 2026-12-21 field scan or documented-map
@@ -670,8 +671,8 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
                 phase[p_off : p_off + 2]
             )
 
-        # Load block 35169..35172: RAW-ONLY (conventions contradict the
-        # power balance); official S32 signedness is a protocol fact.
+        # Load block 35169..35172: 35169 promoted (S32 W, x1 confirmed);
+        # 35171 stays RAW-ONLY (never tracked load — label suspect).
         backup_off = off(BACKUP_LOAD_POWER_ADDRESS, LOAD_BLOCK_ADDRESS)
         total_off = off(TOTAL_LOAD_POWER_ADDRESS, LOAD_BLOCK_ADDRESS)
 
@@ -739,6 +740,13 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
                 f"SOH @{BMS_SOH_ADDRESS} out of range: {soh}"
             )
 
+        try:
+            tou_slots = decode_slot_table(tou_table)
+        except ValueError as err:
+            raise GoodWeProtocolError(
+                f"TOU slot table decode failed: {err}"
+            ) from err
+
         return {
             DATA_KEY_RATED_POWER_RAW: raw_value(rated),
             **pv_data,
@@ -798,11 +806,8 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             DATA_KEY_FAST_CHARGE_STOP_SOC: uint16(fast_charge[1:2]),
             DATA_KEY_TOU_MASTER_SWITCH: enum_label(tou[0], ON_OFF),
             # Ticket #16 read-back: the decoded slot table + raw-only
-            # config registers. A wrong-size table raises ValueError and
-            # spends the tier's failure budget like any other protocol
-            # error (the client guarantees exact payload lengths, so
-            # this is defence-in-depth, not an expected path).
-            DATA_KEY_TOU_SLOTS: decode_slot_table(tou_table),
+            # config registers.
+            DATA_KEY_TOU_SLOTS: tou_slots,
             DATA_KEY_MAX_GRID_CHARGE_POWER_RAW: raw_value(max_grid_charge),
             DATA_KEY_PARALLEL_STRONG_CHARGE_RAW: raw_value(parallel_strong),
             # RAW-ONLY: the "Ah" label is suspect (same 942 as 37076,
@@ -876,10 +881,12 @@ class GoodWeEhaRuntimeData:
     tier (ticket #5) keeps its own failure budget so undocumented-region
     drift never blanks core telemetry.
 
-    ``control`` and ``slot_poller`` exist only while the entry's
-    ``enable_control`` opt-in is true (ticket #15); both are None in the
-    default read-only configuration, and ``async_shutdown`` stops the
-    poller before closing the shared transport.
+    ``control`` and ``tou_bridge`` exist only while the entry's
+    ``enable_control`` opt-in is true (tickets #15/#16); both are None
+    in the default read-only configuration. ``loaded_platforms`` snapshots
+    the platforms forwarded during setup so ``async_unload_entry`` unloads
+    the exact platforms that were loaded even after reconfigure mutates
+    ``entry.data``.
     """
 
     client: GoodWeModbusClient
@@ -887,11 +894,10 @@ class GoodWeEhaRuntimeData:
     slow: GoodWeSlowCoordinator
     diagnostic: GoodWeDiagnosticCoordinator
     control: ControlWritePath | None = None
-    slot_poller: SlotTablePoller | None = None
     # Ticket #16: the discovery watchdog bridge (events + persistent
     # notifications for slot-table changes). Exists only under the
-    # control opt-in, like ``control``/``slot_poller``; the summary
-    # sensors themselves are unconditional read-back (sensor.py).
+    # control opt-in, like ``control``; the summary sensors themselves
+    # are unconditional read-back (sensor.py).
     tou_bridge: TouWatchdogBridge | None = None
     # Ticket #16: the summary-sensor manager, created by the sensor
     # platform at setup. Kept on the runtime data so entry shutdown can
@@ -901,11 +907,14 @@ class GoodWeEhaRuntimeData:
     # platform at setup (control opt-in only). Same shutdown contract
     # as the sensor manager.
     tou_switch_manager: TouSwitchManager | None = None
+    # Exact platforms forwarded in async_setup_entry (used by unload so
+    # reconfigure mutations of entry.data never mismatch unload).
+    loaded_platforms: tuple[Platform, ...] = ()
+    # Pre-registered Inverter device id for DeviceInfo.via_device_id.
+    inverter_device_id: str | None = None
 
     async def async_shutdown(self) -> None:
-        """Stop all tiers, the slot poller, and close the shared transport."""
-        if self.slot_poller is not None:
-            await self.slot_poller.async_stop()
+        """Stop all tiers, managers, watchdog bridge, and close the shared transport."""
         if self.tou_sensor_manager is not None:
             await self.tou_sensor_manager.async_stop()
         if self.tou_switch_manager is not None:

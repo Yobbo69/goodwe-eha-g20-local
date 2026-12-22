@@ -14,6 +14,7 @@ from typing import Any
 import probatio
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -87,7 +88,22 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(host.lower())
                 self._abort_if_unique_id_configured()
 
-            if not await self._async_dongle_answers(normalized):
+            existing_client: GoodWeModbusClient | None = None
+            unchanged_conn = (
+                host == entry.data.get(CONF_HOST)
+                and normalized[CONF_PORT] == entry.data.get(CONF_PORT)
+                and normalized[CONF_UNIT_ID] == entry.data.get(CONF_UNIT_ID)
+            )
+            if (
+                unchanged_conn
+                and entry.state is ConfigEntryState.LOADED
+                and entry.runtime_data is not None
+            ):
+                existing_client = entry.runtime_data.client
+
+            if not await self._async_dongle_answers(
+                normalized, client=existing_client
+            ):
                 errors["base"] = "cannot_connect"
             else:
                 return self.async_update_reload_and_abort(
@@ -112,27 +128,40 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
         del config_entry
         return GoodWeEhaOptionsFlow()
 
-    async def _async_dongle_answers(self, user_input: dict[str, Any]) -> bool:
+    async def _async_dongle_answers(
+        self,
+        user_input: dict[str, Any],
+        *,
+        client: GoodWeModbusClient | None = None,
+    ) -> bool:
         """Verify the dongle answers on Modbus TCP with a valid FC03 SOC read.
 
         Connect-level success alone is not enough: a TCP port can be open
         while nothing speaks Modbus, or a non-GoodWe device may return an
-        out-of-range sentinel such as 0xFFFF.
+        out-of-range sentinel such as 0xFFFF. When ``client`` is provided
+        (reconfigure with unchanged connection details), it is reused and
+        left open to avoid opening a second socket on single-client dongles.
         """
-        client = GoodWeModbusClient(
-            user_input[CONF_HOST],
-            user_input[CONF_PORT],
-            user_input[CONF_UNIT_ID],
+        owns_client = client is None
+        active_client = (
+            client
+            if client is not None
+            else GoodWeModbusClient(
+                user_input[CONF_HOST],
+                user_input[CONF_PORT],
+                user_input[CONF_UNIT_ID],
+            )
         )
         try:
-            if not await client.connect():
+            if owns_client and not await active_client.connect():
                 return False
-            regs = await client.read_holding_registers(SOC_ADDRESS, 1)
+            regs = await active_client.read_holding_registers(SOC_ADDRESS, 1)
             return SOC_MIN_PERCENT <= regs[0] <= SOC_MAX_PERCENT
         except GoodWeModbusError:
             return False
         finally:
-            await client.close()
+            if owns_client:
+                await active_client.close()
 
     @staticmethod
     def _schema(*, include_control: bool = False) -> probatio.Schema:

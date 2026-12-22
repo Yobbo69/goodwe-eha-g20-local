@@ -38,7 +38,7 @@ Other G20-class firmware may work — the register map follows GoodWe's official
 - **Options & reconfigure flows:** tune polling or point the integration at a new dongle IP without losing entity history
 - **Diagnostic entities** for the inverter's undocumented internal telemetry regions — diagnostic-category, disabled by default, so raw device noise never clutters your dashboards unless you deliberately enable it
 - **Fail-safe by design:** after consecutive read failures the affected tier goes unavailable with backoff reconnection — stale values are never served as fresh
-- **v1 is read-only by design.** Control (TOU toggles, charge limits, EMS modes) is a planned phase 2 over write levers that have already been proven on this hardware
+- **Read-only by default, opt-in control:** with `enable_control` off (the shipped default) the integration issues zero writes and loads no switch platform. Enabling `enable_control` via **Reconfigure** adds guarded TOU lever switches (`switch.inverter_tou_group_1..8_lever`), the `goodwe_eha.set_tou_group` service, and the debounced `goodwe_eha_tou_group_changed` discovery watchdog — all behind a whitelist, 60 s per-register cooldown, rolling 24h budget (20 writes), fresh read-modify-write, and write-then-verify checks
 
 ## Install
 
@@ -88,7 +88,7 @@ This integration was built with substantial AI assistance: AI agents pair-progra
 
 ## Contributing
 
-Bug reports, firmware-revision data points and scale cross-checks are all welcome as [issues](https://github.com/Yobbo69/goodwe-eha-g20-local/issues). Tests run on Windows and Linux (231 passing at the time of writing) via `python run_tests.py`; CI gates every push.
+Bug reports, firmware-revision data points and scale cross-checks are all welcome as [issues](https://github.com/Yobbo69/goodwe-eha-g20-local/issues). Tests run on Windows and Linux via `python run_tests.py`; CI gates every push.
 
 ## License
 

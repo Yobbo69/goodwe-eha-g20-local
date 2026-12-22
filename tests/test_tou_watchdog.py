@@ -161,3 +161,31 @@ def test_reconfigure_after_clear_is_a_new_configuration():
     assert actions[0].kind == "configured"
     assert actions[0].group == 1
     assert actions[0].old is None
+
+
+def test_shifting_pending_states_reset_debounce_counter():
+    """Shifting candidates (B -> C -> D or B -> C -> cleared) must not confirm on poll 3."""
+    wd = SlotTableWatchdog()
+    wd.evaluate(groups_of(table()))
+
+    state_b = table({1: [0x1230, 0x1500, 0xF97F, 0x0352, 0x0028, 0x1FFF]})
+    state_c = table({1: [0x1235, 0x1500, 0xF97F, 0x0352, 0x0028, 0x1FFF]})
+    state_d = table({1: [0x1240, 0x1500, 0xF97F, 0x0352, 0x0028, 0x1FFF]})
+    cleared = table({1: EMPTY_REGS})
+
+    assert wd.evaluate(groups_of(state_b)) == []  # B: 1/3
+    assert wd.evaluate(groups_of(state_c)) == []  # C: 1/3 (reset)
+    assert wd.evaluate(groups_of(state_d)) == []  # D: 1/3 (reset — must NOT fire!)
+    assert wd.evaluate(groups_of(cleared)) == []  # cleared: 1/3 (reset — must NOT fire!)
+    assert wd.evaluate(groups_of(cleared)) == []  # cleared: 2/3
+    actions = wd.evaluate(groups_of(cleared))  # cleared: 3/3
+    assert len(actions) == 1
+    assert actions[0].kind == "cleared"
+    assert actions[0].group == 1
+
+
+def test_empty_groups_does_not_seed_baseline():
+    wd = SlotTableWatchdog()
+    assert wd.evaluate([]) == []
+    # Next non-empty poll still seeds silently without firing configured.
+    assert wd.evaluate(groups_of(table())) == []

@@ -246,6 +246,41 @@ async def test_reconfigure_same_host_preserves_entry_and_reloads(dongle, hass):
     assert entry.data[CONF_UNIT_ID] == 1
 
 
+async def test_reconfigure_unchanged_conn_reuses_existing_client(
+    dongle, hass, monkeypatch
+):
+    """Toggling enable_control on the same host/port/unit_id opens no 2nd socket."""
+    from custom_components.goodwe_eha import config_flow as cf
+
+    entry = await setup_entry(hass, dongle)
+    original_client = entry.runtime_data.client
+    created = 0
+    real_cls = cf.GoodWeModbusClient
+
+    def tracking_cls(*args, **kwargs):
+        nonlocal created
+        created += 1
+        return real_cls(*args, **kwargs)
+
+    monkeypatch.setattr(cf, "GoodWeModbusClient", tracking_cls)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_HOST: dongle.host,
+            CONF_PORT: dongle.port,
+            CONF_UNIT_ID: DEFAULT_UNIT_ID,
+            CONF_ENABLE_CONTROL: True,
+        },
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert created == 0
+    assert entry.runtime_data.client is not original_client  # reloaded cleanly
+
+
+
 async def test_reconfigure_new_host_updates_unique_id_title_and_data(dongle, hass):
     entry = await setup_entry(hass, dongle)
     target = Dongle()

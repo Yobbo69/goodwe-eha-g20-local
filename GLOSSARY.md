@@ -29,11 +29,11 @@ The inverter's requested operating mode (self-use, charge from PV, import, expor
 _Avoid_: operation mode (ambiguous between the two)
 
 **Control lever**:
-A writable register whose effect on inverter behaviour has been live-verified on the target device. Only levers count as proven control paths; everything else is unverified until tested. The time-group type byte is the only live-verified lever to date (2026-12-21 supervised bidirectional test on group 2; group 1's identical lever pending verification).
+A writable register whose effect on inverter behaviour has been live-verified on the target device. Only levers count as proven control paths; everything else is unverified until tested. The time-group type bytes (`47549` for group 1 and `47555` for group 2) are the live-verified levers to date (both verified bidirectionally in the 2026-12-22 soak/lever tests).
 _Avoid_: write target, push register
 
 **Opt-in control** (settled 2026-12-22 grilling):
-The integration's write surface is off by default; a user-enabled option spawns the control entities — time-group lever switches, the slot-table read-back sensors, and the group-discovery watchdog. Standalone config sensors that need no control context (max grid-charge power, strong charge) ship always-on regardless. v0.1.0's shipped promise — "read-only, no writes to the device" — stays true until the user explicitly enables control. Control writes never join the polling tiers; they travel a dedicated single-flight write path with a per-register cooldown and a daily write budget.
+The integration's write surface is off by default; enabling `enable_control` via the reconfigure flow spawns the guarded write path, the time-group lever switches, and the group-discovery watchdog. Read-back sensors — including the TOU slot-table summary sensors and standalone config sensors (max grid-charge power, strong charge) — ship unconditionally read-only regardless of the opt-in. v0.1.0's shipped promise — "read-only, no writes to the device" — stays true until the user explicitly enables control. Control writes never join the polling tiers; they travel a dedicated single-flight write path with a whitelist, per-register cooldown, rolling 24-hour write budget, fresh read-modify-write, and write-then-verify.
 _Avoid_: control mode (implies inverter state), write mode
 
 ### This integration
