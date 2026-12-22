@@ -17,6 +17,7 @@ from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.goodwe_eha.const import (
+    CONF_ENABLE_CONTROL,
     CONF_FAST_SCAN_INTERVAL,
     CONF_HOST,
     CONF_PORT,
@@ -261,10 +262,13 @@ async def test_reconfigure_new_host_updates_unique_id_title_and_data(dongle, has
         assert result["reason"] == "reconfigure_successful"
         assert entry.unique_id == "localhost"
         assert entry.title == "GoodWe EHA G20 (localhost)"
+        # Ticket #15: the reconfigure form carries the control opt-in; a
+        # submit that does not set it persists the schema default (False).
         assert entry.data == {
             CONF_HOST: "localhost",
             CONF_PORT: target.port,
             CONF_UNIT_ID: 247,
+            CONF_ENABLE_CONTROL: False,
         }
     finally:
         await target.close()

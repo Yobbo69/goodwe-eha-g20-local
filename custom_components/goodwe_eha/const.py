@@ -25,6 +25,7 @@ CONF_PORT = "port"
 CONF_UNIT_ID = "unit_id"
 CONF_FAST_SCAN_INTERVAL = "fast_scan_interval"
 CONF_SLOW_SCAN_INTERVAL = "slow_scan_interval"
+CONF_ENABLE_CONTROL = "enable_control"  # ticket #15 — opt-in write path (default false)
 
 # Battery state of charge (tracer bullet, ticket #1): decimal address 37007
 # served via FC03 holding registers as a plain integer percent.
@@ -259,6 +260,41 @@ WORK_MODE_SETTINGS = {
     4: "Peak shaving",
     5: "Self-use",
 }
+
+# --- Control write path (ticket #15) ---------------------------------------
+# Opt-in via the reconfigure flow (enable_control, default false). When
+# enabled, the integration exposes a GUARDED single-register write path for
+# the TOU slot type bytes. Design settled in the 2026-12-22 grilling:
+# dedicated single-flight writes (never batched with or joined to a polling
+# tier), per-register cooldown + daily budget (SEMS write-endurance),
+# write-then-verify with exactly one retry on transient failure. Addresses
+# outside the validated whitelist are rejected WITHOUT touching the device:
+# ticket #18 field evidence shows the firmware silently accepts writes to
+# arbitrary addresses (the group-3 region is writable but functionally
+# dead), so a buggy automation writing a wrong address would get zero
+# feedback from the device alone.
+WRITE_COOLDOWN_SECONDS = 60  # minimum gap between writes to the same register
+WRITE_DAILY_BUDGET = 20  # max writes per day (in-memory; resets on reload)
+WRITE_VERIFY_DELAY_SECONDS = 2.0  # readback delay after a write (verification)
+TOU_SLOT_TABLE_ADDRESS = 47547  # first slot register (group 1 window start)
+TOU_SLOT_REGISTERS = 6  # registers per group: start, end, type+week, p1, p2, months
+TOU_GROUPS = 2  # field-proven groups (g1 discharge, g2 charge); 47559+ (g3/g4)
+# is writable but functionally dead on this firmware (ticket #18, 2026-12-22)
+TOU_TYPE_BYTE_OFFSET = 2  # type byte (arm semantics) inside each slot block
+
+# Whitelist of writable addresses: TOU slot type bytes ONLY (the field-
+# proven lever writes, 2026-12-22: FC16 qty=1, effect in <60 s, persisted
+# for hours). Extend only with addresses proven writable by supervised
+# probing (ticket #18 method).
+TOU_TYPE_BYTE_ADDRESSES = frozenset(
+    TOU_SLOT_TABLE_ADDRESS + group * TOU_SLOT_REGISTERS + TOU_TYPE_BYTE_OFFSET
+    for group in range(TOU_GROUPS)
+)  # {47549, 47555}
+
+# Slot-table readback polling (only while control is enabled): the watchdog
+# itself is ticket #16; this is the polling hook it hangs off.
+SLOT_TABLE_POLL_INTERVAL_SECONDS = 60
+SLOT_TABLE_READ_COUNT = TOU_GROUPS * TOU_SLOT_REGISTERS  # 12 regs: 47547-47558
 
 # --- Undocumented diagnostic regions (ticket #5) --------------------------
 # The 2026-12-21 blind scan (~7,300 single-register FC03 probes) answered

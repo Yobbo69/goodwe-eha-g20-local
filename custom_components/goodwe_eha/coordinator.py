@@ -42,6 +42,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 
+from .control import ControlWritePath, SlotTablePoller
 from .const import (
     BACKUP_LOAD_POWER_ADDRESS,
     BATTERY_BLOCK_ADDRESS,
@@ -831,15 +832,24 @@ class GoodWeEhaRuntimeData:
     dongle; the client serializes reads with its lock). The diagnostic
     tier (ticket #5) keeps its own failure budget so undocumented-region
     drift never blanks core telemetry.
+
+    ``control`` and ``slot_poller`` exist only while the entry's
+    ``enable_control`` opt-in is true (ticket #15); both are None in the
+    default read-only configuration, and ``async_shutdown`` stops the
+    poller before closing the shared transport.
     """
 
     client: GoodWeModbusClient
     fast: GoodWeFastCoordinator
     slow: GoodWeSlowCoordinator
     diagnostic: GoodWeDiagnosticCoordinator
+    control: ControlWritePath | None = None
+    slot_poller: SlotTablePoller | None = None
 
     async def async_shutdown(self) -> None:
-        """Stop all tiers and close the shared transport."""
+        """Stop all tiers, the slot poller, and close the shared transport."""
+        if self.slot_poller is not None:
+            await self.slot_poller.async_stop()
         await self.fast.async_shutdown()
         await self.slow.async_shutdown()
         await self.diagnostic.async_shutdown()

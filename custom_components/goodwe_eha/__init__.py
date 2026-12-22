@@ -25,7 +25,11 @@ transport errors close the shared socket. Stale values are never served
 as fresh. The diagnostic tier's failure budget is isolated from the
 slow tier so undocumented-region drift never blanks core telemetry.
 
-Read-only: no writable entities, no writes to the device.
+Read-only by default: no writable entities, no writes to the device. The
+opt-in control surface (ticket #15, ``enable_control`` via the reconfigure
+flow, default false) spawns the guarded write path and the slot-table
+poll hook only when explicitly enabled — v0.1.0's shipped promise stays
+true until the user opts in.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import (
+    CONF_ENABLE_CONTROL,
     CONF_FAST_SCAN_INTERVAL,
     CONF_HOST,
     CONF_PORT,
@@ -46,6 +51,7 @@ from .const import (
     FAST_SCAN_INTERVAL,
     SLOW_SCAN_INTERVAL,
 )
+from .control import ControlWritePath, SlotTablePoller
 from .coordinator import (
     GoodWeDiagnosticCoordinator,
     GoodWeEhaConfigEntry,
@@ -60,6 +66,11 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 
+def _control_enabled(entry: GoodWeEhaConfigEntry) -> bool:
+    """True when the entry opted into the control surface (default false)."""
+    return bool(entry.data.get(CONF_ENABLE_CONTROL, False))
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) -> bool:
     """Set up GoodWe EHA G20 from a config entry."""
     fast_interval = entry.options.get(CONF_FAST_SCAN_INTERVAL, FAST_SCAN_INTERVAL)
@@ -69,6 +80,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
         entry.data[CONF_PORT],
         entry.data[CONF_UNIT_ID],
     )
+    # Control surface (ticket #15): spawned only under the opt-in. The
+    # write path and the slot-table poll hook are library-level; the
+    # entities that consume them (#16 readback/watchdog, #17 levers)
+    # attach through the same runtime data.
+    control: ControlWritePath | None = None
+    slot_poller: SlotTablePoller | None = None
+    if _control_enabled(entry):
+        control = ControlWritePath(client)
+        slot_poller = SlotTablePoller(client)
     runtime = GoodWeEhaRuntimeData(
         client=client,
         fast=GoodWeFastCoordinator(
@@ -92,6 +112,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
             scan_interval=slow_interval,
             owns_client=False,
         ),
+        control=control,
+        slot_poller=slot_poller,
     )
     entry.runtime_data = runtime
 
@@ -142,6 +164,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
     except BaseException:
         await runtime.async_shutdown()
         raise
+
+    if slot_poller is not None:
+        # Slot-table readback hook (ticket #15) runs only under the opt-in;
+        # the watchdog that reacts to its snapshots is ticket #16.
+        slot_poller.async_start()
 
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

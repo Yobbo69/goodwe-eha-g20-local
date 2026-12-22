@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigEntryState
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.goodwe_eha.const import (
+    CONF_ENABLE_CONTROL,
     CONF_HOST,
     CONF_PORT,
     CONF_UNIT_ID,
@@ -57,16 +58,23 @@ class Dongle:
         self,
         *,
         state: ConfigEntryState = ConfigEntryState.SETUP_IN_PROGRESS,
+        enable_control: bool = False,
     ) -> MockConfigEntry:
         """Build a MockConfigEntry pointed at this fake slave."""
+        data: dict[str, Any] = {
+            CONF_HOST: self.host,
+            CONF_PORT: self.port,
+            CONF_UNIT_ID: DEFAULT_UNIT_ID,
+        }
+        if enable_control:
+            # Ticket #15: the control opt-in lives in entry.data; the key
+            # is only present when opted in (default entries stay
+            # byte-identical to the pre-#15 shape).
+            data[CONF_ENABLE_CONTROL] = True
         return MockConfigEntry(
             domain=DOMAIN,
             unique_id=self.host,
-            data={
-                CONF_HOST: self.host,
-                CONF_PORT: self.port,
-                CONF_UNIT_ID: DEFAULT_UNIT_ID,
-            },
+            data=data,
             state=state,
         )
 
@@ -109,16 +117,21 @@ class Dongle:
         await asyncio.sleep(0)
 
 
-async def setup_entry(hass: Any, dongle: Dongle) -> MockConfigEntry:
+async def setup_entry(
+    hass: Any, dongle: Dongle, *, enable_control: bool = False
+) -> MockConfigEntry:
     """Add and set up a config entry pointed at the fake dongle."""
+    data: dict[str, Any] = {
+        CONF_HOST: dongle.host,
+        CONF_PORT: dongle.port,
+        CONF_UNIT_ID: DEFAULT_UNIT_ID,
+    }
+    if enable_control:
+        data[CONF_ENABLE_CONTROL] = True
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=dongle.host,
-        data={
-            CONF_HOST: dongle.host,
-            CONF_PORT: dongle.port,
-            CONF_UNIT_ID: DEFAULT_UNIT_ID,
-        },
+        data=data,
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)

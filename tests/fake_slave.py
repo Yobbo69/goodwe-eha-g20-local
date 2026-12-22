@@ -1,7 +1,8 @@
 """A minimal fake GoodWe dongle: Modbus TCP slave over a raw asyncio socket.
 
 Speaks enough Modbus TCP to serve FC03 read-holding-registers from a seeded
-register store (decimal addresses, as on the real device). Failure modes are
+register store (decimal addresses, as on the real device) and FC16
+write-single-register (ticket #15 control path). Failure modes are
 injectable so the integration's fail-safe behaviour can be exercised without
 touching real hardware.
 
@@ -12,6 +13,17 @@ Frame layout (Modbus TCP ADU):
 FC03 request PDU:  func=0x03 | address (2) | count (2)
 FC03 success PDU:  func=0x03 | byte_count (1) | registers (2*count, big-endian)
 FC03 exception:    func=0x83 | exception_code (1)   [2 = illegal data address]
+
+FC16 request PDU:  func=0x10 | address (2) | quantity (2) | byte_count (1) | values
+FC16 success PDU:  func=0x10 | address (2) | quantity (2)
+FC16 exception:    func=0x90 | exception_code (1)
+
+Write emulation (ticket #15 tests): ``write_mode`` selects the device
+behaviour — "ok" stores the values, "exc" rejects with EXC2 (the device
+refuses the write), "ignore" answers success but does NOT update the store
+(the suspected SEMS/cloud-revert signature: the write never sticks). Every
+FC16 received is recorded in ``received_writes`` so tests can assert the
+v0.1.0 no-write promise (control off => zero write function codes).
 """
 
 from __future__ import annotations
@@ -112,8 +124,9 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     37081: 0xF996,  # BMS power, low word
     # --- Ticket #5 config/status (field-observed 2026-12-21, vault
     # Appendix A.2/A.4; types per the official EMS map transcriptions,
-    # see const.py citations). Read-only — the fake slave never answers
-    # writes, and v1 ships no writable entity. ---
+    # see const.py citations). v1 ships no writable entity by default;
+    # the opt-in control path (ticket #15) exercises FC16 writes against
+    # the TOU slot type bytes seeded below. ---
     42000: 1,  # EMS mode A (1 = Auto/self-use)
     42001: 0x0000,  # EMS setpoint A 0 W, high word (uint32)
     42002: 0x0000,  # EMS setpoint A 0 W, low word
@@ -128,6 +141,24 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     47512: 0,  # EMS setpoint B 0 W (uint16)
     47545: 0,  # fast-charge enable (0 = Disabled)
     47546: 100,  # fast-charge stop SOC 100 %
+    # --- TOU slot table (field-verified 2026-12-22, live installation):
+    # group 1 = evening discharge slot, group 2 = midday charge slot.
+    # Layout per 6-register block: window start, window end, type+week
+    # bits (high byte = ARM: 0xF9 ON / 0x06 OFF), p1 power, p2 floor,
+    # months mask. Seeded so the opt-in control path (#15) and the
+    # slot-table poll hook have a realistic readback region. ---
+    47547: 0x121F,  # g1 window start 18:31
+    47548: 0x1500,  # g1 window end 21:00
+    47549: 0xF97F,  # g1 type byte ON, week bits all-days
+    47550: 0x0352,  # g1 p1: +85.0 % discharge (0.1 %-of-rated scale)
+    47551: 0x0028,  # g1 p2: SOC floor 40 %
+    47552: 0x1FFF,  # g1 months mask
+    47553: 0x0B01,  # g2 window start 11:01
+    47554: 0x0F3B,  # g2 window end 15:59
+    47555: 0xF97F,  # g2 type byte ON, week bits all-days
+    47556: 0xFC18,  # g2 p1: -100.0 % charge (S16, 0.1 % scale)
+    47557: 0x0064,  # g2 p2: charge target 100 %
+    47558: 0x0FFF,  # g2 months mask
     45350: 942,  # battery capacity config RAW (suspect mislabel, "Ah")
     45356: 5,  # battery min-SOC config 5 %
     # --- Ticket #5 diagnostic subset: the 35 addresses that MOVED during
@@ -200,7 +231,12 @@ class FakeGoodWeSlave:
         #: "ok" | "silent" (accept but never answer) | "drop" (close the
         #: connection on each request) | "exc" (answer FC03 with EXC2)
         self.mode = "ok"
+        #: FC16 write behaviour: "ok" (store the values) | "exc" (EXC2
+        #: rejection) | "ignore" (success response, store NOT updated —
+        #: the SEMS-revert signature for verify-mismatch tests).
+        self.write_mode = "ok"
         self.received_requests: list[tuple[int, int, int]] = []  # (unit, addr, count)
+        self.received_writes: list[tuple[int, int, tuple[int, ...]]] = []  # (unit, addr, values)
         self._server: asyncio.Server | None = None
         self._connections: set[asyncio.StreamWriter] = set()
 
@@ -237,7 +273,12 @@ class FakeGoodWeSlave:
                 func = pdu[0]
                 if self.mode == "drop":
                     raise ConnectionResetError("injected drop")
-                if self.mode == "exc":
+                if func == 0x10:
+                    response = self._fc16_response(unit_id, pdu)
+                    if response is None:
+                        # Silent mode: never answer; the write times out.
+                        continue
+                elif self.mode == "exc":
                     # FC03 answered with an exception (EXC2 illegal data
                     # address), regardless of the requested function.
                     response = bytes([0x83, 0x02])
@@ -284,3 +325,29 @@ class FakeGoodWeSlave:
             values.append(self.registers[addr])
         body = b"".join(v.to_bytes(2, "big") for v in values)
         return bytes([0x03, len(body)]) + body
+
+    def _fc16_response(self, unit_id: int, pdu: bytes) -> bytes | None:
+        """Handle an FC16 write frame; ``None`` means stay silent.
+
+        Every write that reaches the device is recorded in
+        ``received_writes`` FIRST — even when the mode then swallows or
+        rejects it — so tests can assert both the no-write promise
+        (control off => empty list) and retry counts.
+        """
+        address = int.from_bytes(pdu[1:3], "big")
+        count = int.from_bytes(pdu[3:5], "big")
+        values = tuple(
+            int.from_bytes(pdu[6 + 2 * i : 8 + 2 * i], "big") for i in range(count)
+        )
+        self.received_writes.append((unit_id, address, values))
+        if self.mode == "silent":
+            return None
+        if self.write_mode == "exc":
+            # EXC2 illegal data address — the device refuses the write.
+            return bytes([0x90, 0x02])
+        if self.write_mode == "ok":
+            for i, value in enumerate(values):
+                self.registers[address + i] = value
+        # write_mode == "ignore": success response, store untouched —
+        # the SEMS/cloud-revert signature (write never sticks).
+        return bytes([0x10]) + address.to_bytes(2, "big") + count.to_bytes(2, "big")
