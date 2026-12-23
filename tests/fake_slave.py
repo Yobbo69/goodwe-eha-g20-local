@@ -56,6 +56,11 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     35187: 1,  # work mode (1 = on-grid)
     35301: 0x0000,  # PV power 2435 W, high word (uint32)
     35302: 0x0983,  # PV power 2435 W, low word
+    # Ticket #34: PV energy counters, field probe 2026-12-23 (U32 x0.1 kWh)
+    35191: 0x0000,  # PV Energy-Total 2199.5 kWh, high word
+    35192: 21995,  # PV Energy-Total 2199.5 kWh, low word (raw 21995 = 0x55EB)
+    35193: 0x0000,  # PV Energy-Day 41.0 kWh, high word
+    35194: 410,  # PV Energy-Day 41.0 kWh, low word (raw 410)
     35137: 0x0000,  # inverter power 1496 W, high word (int32)
     35138: 0x05D8,  # inverter power 1496 W, low word
     35139: 0x0000,  # grid exchange +33 W, high word (int32; sign pending)

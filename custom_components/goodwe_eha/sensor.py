@@ -130,6 +130,7 @@ from .const import (
     PV3_VOLTAGE_ADDRESS,
     PV4_CURRENT_ADDRESS,
     PV4_VOLTAGE_ADDRESS,
+    PV_ENERGY_BLOCK_ADDRESS,
     PV_POWER_ADDRESS,
     RATED_POWER_ADDRESS,
     R_PHASE_CURRENT_ADDRESS,
@@ -214,6 +215,8 @@ from .coordinator import (
     DATA_KEY_PV3_VOLTAGE,
     DATA_KEY_PV4_CURRENT,
     DATA_KEY_PV4_VOLTAGE,
+    DATA_KEY_PV_ENERGY_DAY,
+    DATA_KEY_PV_ENERGY_TOTAL,
     DATA_KEY_PV_POWER,
     DATA_KEY_RATED_POWER_RAW,
     DATA_KEY_SOC,
@@ -531,6 +534,38 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.WATT,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    # Ticket #34: PV energy counters (35191 E-Total / 35193 E-Day).
+    # Official map V1.2 rows 70/71, U32 x0.1 kWh; field-verified
+    # 2026-12-23. The day counter resets at midnight per the official
+    # spec — not yet field-observed, hence the note attribute.
+    GoodWeSensorEntityDescription(
+        key="pv_energy_total",
+        translation_key="inverter_pv_energy_total",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_PV_ENERGY_TOTAL,
+        register=PV_ENERGY_BLOCK_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+    ),
+    GoodWeSensorEntityDescription(
+        key="pv_energy_day",
+        translation_key="inverter_pv_energy_day",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_PV_ENERGY_DAY,
+        register=PV_ENERGY_BLOCK_ADDRESS + 2,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        note=(
+            "Daily counter: midnight reset per the official map; "
+            "not yet field-observed (probe 2026-12-23)."
+        ),
     ),
     GoodWeSensorEntityDescription(
         key="power",

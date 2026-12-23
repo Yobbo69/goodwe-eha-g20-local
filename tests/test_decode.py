@@ -27,6 +27,7 @@ from custom_components.goodwe_eha.decode import (
     uint16,
     uint16_scaled,
     uint32,
+    uint32_scaled,
 )
 
 
@@ -331,3 +332,23 @@ class TestEnumLabelTicket5Maps:
         assert EMS_FALLBACK_MODES == {2: "Shut down", 3: "Self-use", 10: "Keep last mode"}
         assert WORK_MODE_SETTINGS[0] == "General (self-use)"
         assert len(WORK_MODE_SETTINGS) == 6
+
+
+class TestUint32Scaled:
+    """uint32 decode with scale: two registers, high word first, x scale."""
+
+    def test_applies_scale(self):
+        assert uint32_scaled([0, 410], 0.1) == pytest.approx(41.0)
+        assert uint32_scaled([0, 21995], 0.1) == pytest.approx(2199.5)
+
+    def test_high_word_first(self):
+        assert uint32_scaled([1, 0], 0.1) == pytest.approx(6553.6)
+
+    def test_scale_one_is_plain_uint32(self):
+        assert uint32_scaled([0, 1155], 1) == 1155
+
+    def test_wrong_register_count_rejected(self):
+        with pytest.raises(ValueError):
+            uint32_scaled([0], 0.1)
+        with pytest.raises(ValueError):
+            uint32_scaled([0, 1, 2], 0.1)

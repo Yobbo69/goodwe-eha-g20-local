@@ -49,6 +49,8 @@ from custom_components.goodwe_eha.const import (
     PV1_VOLTAGE_ADDRESS,
     PV_BLOCK_ADDRESS,
     PV_BLOCK_COUNT,
+    PV_ENERGY_BLOCK_ADDRESS,
+    PV_ENERGY_BLOCK_COUNT,
     PV_POWER_ADDRESS,
     RATED_POWER_ADDRESS,
     SLOW_SCAN_INTERVAL,
@@ -102,6 +104,8 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_PV3_VOLTAGE,
     DATA_KEY_PV4_CURRENT,
     DATA_KEY_PV4_VOLTAGE,
+    DATA_KEY_PV_ENERGY_DAY,
+    DATA_KEY_PV_ENERGY_TOTAL,
     DATA_KEY_RATED_POWER_RAW,
     DATA_KEY_SOC,
     DATA_KEY_WORK_MODE,
@@ -112,6 +116,7 @@ from custom_components.goodwe_eha.coordinator import (
 EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, RATED_POWER_ADDRESS, 1),  # 35001 raw
     (DEFAULT_UNIT_ID, PV_BLOCK_ADDRESS, PV_BLOCK_COUNT),  # 35103 x16
+    (DEFAULT_UNIT_ID, PV_ENERGY_BLOCK_ADDRESS, PV_ENERGY_BLOCK_COUNT),  # 35191 x4 (ticket #34)
     (DEFAULT_UNIT_ID, PER_PHASE_BLOCK_ADDRESS, PER_PHASE_BLOCK_COUNT),  # 35121 x15
     (DEFAULT_UNIT_ID, LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT),  # 35169 x4 raw
     (DEFAULT_UNIT_ID, WORK_MODE_ADDRESS, 1),  # 35187 unchanged
@@ -210,6 +215,21 @@ class TestSlowTierDecodes:
             assert data[DATA_KEY_MPPT2_POWER] == 1659
             assert data[DATA_KEY_MPPT3_POWER] == 543
             assert data[DATA_KEY_MPPT4_POWER] == 0
+        finally:
+            await coord.async_shutdown()
+
+    async def test_pv_energy_totals(self, dongle, hass):
+        """Ticket #34: 35191 x4 batch decodes E-Total + E-Day (U32 x0.1 kWh).
+
+        Seeds are the 2026-12-23 field probe: raw 21995 -> 2199.5 kWh,
+        raw 410 -> 41.0 kWh.
+        """
+        coord = _seeded_slow(dongle, hass)
+        try:
+            await coord.async_config_entry_first_refresh()
+            data = coord.data
+            assert data[DATA_KEY_PV_ENERGY_TOTAL] == pytest.approx(2199.5)
+            assert data[DATA_KEY_PV_ENERGY_DAY] == pytest.approx(41.0)
         finally:
             await coord.async_shutdown()
 

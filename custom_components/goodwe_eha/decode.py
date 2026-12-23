@@ -109,6 +109,17 @@ def int32_scaled(registers: list[int], scale: float) -> float:
     return int32_signed(registers) * scale
 
 
+def uint32_scaled(registers: list[int], scale: float) -> float:
+    """Decode an unsigned 32-bit value (high word first) and apply a scale.
+
+    Unsigned sibling of :func:`int32_scaled`; used for the PV energy
+    counters (35191 E-Total / 35193 E-Day, U32 x0.1 kWh, ticket #34).
+    Word-range validation follows the :func:`uint32` family contract
+    (length check only).
+    """
+    return uint32(registers) * scale
+
+
 def float32(registers: list[int]) -> float:
     """Decode an IEEE-754 binary32 value from two registers, high word first.
 

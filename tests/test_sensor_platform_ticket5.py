@@ -293,7 +293,7 @@ class TestDiagnosticEntities:
 
 
 class TestTicket5EntityShapeTotals:
-    """The full entity set: 8 original + 44 #4 + 50 #5 + 4 #16."""
+    """The full entity set: 8 original + 44 #4 + 50 #5 + 4 #16 + 2 #34."""
 
     async def test_total_entity_count(self, hass, dongle):
         entry = await setup_entry(hass, dongle)
@@ -306,6 +306,6 @@ class TestTicket5EntityShapeTotals:
         # + 4 ticket #16: 2 raw config (47606/47616) + 2 configured TOU
         # group summary sensors (see test_tou_sensors).
         assert len(entry_entities) == (
-            8 + len(ALL_NEW_ENTITY_IDS) + 50 + len(TOU_ENTITY_IDS)
+            8 + len(ALL_NEW_ENTITY_IDS) + 50 + len(TOU_ENTITY_IDS) + 2
         )
         assert len(set(entry_entities)) == len(entry_entities)
