@@ -65,7 +65,38 @@ PV_POWER_ADDRESS = 35301  # uint32 W (observed 2435..2446)
 # U32 x0.1 kWh. Field-verified 2026-12-23 (raw 21995 -> 2199.5 kWh;
 # raw 410 -> 41.0 kWh, cross-checked against the owner's app figure).
 PV_ENERGY_BLOCK_ADDRESS = 35191
-PV_ENERGY_BLOCK_COUNT = 4  # E-Total pair + E-Day pair
+PV_ENERGY_BLOCK_COUNT = 8  # E-Total + E-Day + undocumented pair + Hour-Total (ticket #36)
+
+# --- Ticket #36 (T15): expanded read-only telemetry ---------------------
+# Field-probed 2026-12-23 (read-only, unit 247). Decoded where the probe
+# cross-checked the scale; RAW-ONLY where it did not (see registers.md).
+MAX_PV_POWER_ADDRESS = 33006  # U32 W (observed 20000)
+AC_REACTIVE_POWER_ADDRESS = 35141  # S32 var (observed -537)
+AC_APPARENT_POWER_ADDRESS = 35143  # S32 VA (observed 2541)
+BATTERY1_VOLTAGE_ADDRESS = 35180  # U16 x0.1 V (observed 3823 -> 382.3 V)
+WARNING_CODE_ADDRESS = 35185  # U16 bitfield — RAW-ONLY (bit table not extracted)
+SAFETY_COUNTRY_ADDRESS = 35186  # U16 — RAW-ONLY (labels unconfirmed; observed 9)
+HOUR_TOTAL_ADDRESS = 35197  # U32 h (observed 1156; via widened 35191 x8 batch)
+MPPT_CURRENT_BLOCK_ADDRESS = 35345  # U16 x0.1 A x4 (observed 4.5/4.6/5.1/0.0)
+PHASE_VAR_BLOCK_ADDRESS = 35353  # S32 x6: var R/S/T then VA R/S/T (35353..35364)
+ISO_VALUE_ADDRESS = 35365  # U16 — RAW-ONLY (unit ambiguous: PDF 'SF 10, KOhm')
+BMS_TEMPERATURE_ADDRESS = 35368  # S16 x0.1 C — RAW-ONLY (reads 0, unverified)
+RSSI_ADDRESS = 36001  # U16 — RAW-ONLY (LAN dongle has no WiFi RSSI; reads 0)
+METER_CONNECT_STATUS_ADDRESS = 36003  # U16 enum (observed 0 = not checked)
+METER_POWER_FACTOR_BLOCK_ADDRESS = 36010  # S16 x0.001 x4: R/S/T/total
+METER_FREQUENCY_ADDRESS = 36014  # U16 x0.01 Hz (observed 5001 -> 50.01)
+METER_TOTAL_REACTIVE_ADDRESS = 36033  # S32 var (observed -540)
+METER_TOTAL_APPARENT_ADDRESS = 36041  # S32 VA (observed 733)
+BATTERY_ALLOW_WH_BLOCK_ADDRESS = 10476  # U32 pair x2 — RAW-ONLY (scales contradict)
+
+# Meter connect status (36003): labels from the official map V1.2.
+# 0x0124-style bit patterns render via the enum's unknown fallback.
+METER_CONNECT_STATUSES = {
+    0: "not checked",
+    1: "connect correctly",
+    2: "connect reverse (CT)",
+    4: "connect incorrectly",
+}
 INVERTER_POWER_ADDRESS = 35137  # int32 W (observed 1496..1719)
 GRID_EXCHANGE_ADDRESS = 35139  # int32 W (observed -128..+33)
 # SIGN CONFIRMED 2026-12-21 (ticket #2 field test): positive = export,
@@ -408,6 +439,7 @@ VOLTAGE_SCALE = 0.1  # V per raw count (PV/phase/meter voltages)
 CURRENT_SCALE = 0.1  # A per raw count (PV/phase/meter currents)
 FREQUENCY_SCALE = 0.01  # Hz per raw count (phase frequencies)
 PV_ENERGY_SCALE = 0.1  # kWh per raw count (35191/35193, U32)
+POWER_FACTOR_SCALE = 0.001  # per raw count (36010..36013, S16)
 
 # Fail-safe: after MAX_CONSECUTIVE_FAILURES consecutive read failures the
 # sensor goes unavailable and the client reconnects with backoff. Stale

@@ -61,6 +61,53 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     35192: 21995,  # PV Energy-Total 2199.5 kWh, low word (raw 21995 = 0x55EB)
     35193: 0x0000,  # PV Energy-Day 41.0 kWh, high word
     35194: 410,  # PV Energy-Day 41.0 kWh, low word (raw 410)
+    # --- Ticket #36 (T15): expanded telemetry, field probe 2026-12-23 ---
+    33006: 0x0000,  # max PV power 20000 W, high word (uint32)
+    33007: 20000,  # max PV power 20000 W, low word
+    35141: 0xFFFF,  # AC reactive power -537 var, high word (int32)
+    35142: 0xFDE7,  # AC reactive power -537 var, low word (0xFFFFFDE7)
+    35143: 0x0000,  # AC apparent power 2541 VA, high word (int32)
+    35144: 2541,  # AC apparent power 2541 VA, low word
+    35180: 3823,  # battery1 voltage 382.3 V (uint16 x0.1)
+    35185: 0,  # warning code bitfield (0 = no warnings)
+    35186: 9,  # safety country code (labels unconfirmed)
+    35195: 0x0000,  # undocumented pair in widened 35191 x8 batch
+    35196: 0x0000,  # undocumented pair in widened 35191 x8 batch
+    35197: 0x0000,  # hour-total 1156 h, high word (uint32)
+    35198: 1156,  # hour-total 1156 h, low word
+    35345: 45,  # MPPT1 current 4.5 A (uint16 x0.1)
+    35346: 46,  # MPPT2 current 4.6 A
+    35347: 51,  # MPPT3 current 5.1 A
+    35348: 0,  # MPPT4 current 0.0 A
+    35353: 0xFFFF,  # phase R reactive power -537 var, high word (int32)
+    35354: 0xFDE7,  # phase R reactive power -537 var, low word
+    35355: 0x0000,  # phase S reactive power 0 (single-phase install)
+    35356: 0x0000,  # phase S reactive power 0
+    35357: 0x0000,  # phase T reactive power 0 (single-phase install)
+    35358: 0x0000,  # phase T reactive power 0
+    35359: 0x0000,  # phase R apparent power 2570 VA, high word (int32)
+    35360: 2570,  # phase R apparent power 2570 VA, low word
+    35361: 0x0000,  # phase S apparent power 0 (single-phase install)
+    35362: 0x0000,  # phase S apparent power 0
+    35363: 0x0000,  # phase T apparent power 0 (single-phase install)
+    35364: 0x0000,  # phase T apparent power 0
+    35365: 7140,  # ISO insulation RAW (unit ambiguity unresolved)
+    35368: 0,  # BMS temperature RAW (reads 0, scale unverified)
+    36001: 0,  # RSSI RAW (LAN dongle has no WiFi radio)
+    36003: 0,  # meter connect status (0 = not checked)
+    36010: 83,  # meter power factor R 0.083 (int16 x0.001)
+    36011: 1000,  # meter power factor S 1.0 (single-phase zero-fill)
+    36012: 1000,  # meter power factor T 1.0 (single-phase zero-fill)
+    36013: 83,  # meter power factor total 0.083
+    36014: 5001,  # meter frequency 50.01 Hz (uint16 x0.01)
+    36033: 0xFFFF,  # meter total reactive power -540 var, high word (int32)
+    36034: 0xFDE4,  # meter total reactive power -540 var, low word (0xFFFFFDE4)
+    36041: 0x0000,  # meter total apparent power 733 VA, high word (int32)
+    36042: 733,  # meter total apparent power 733 VA, low word
+    10476: 0x0000,  # battery charge allowance RAW 270, high word (uint32)
+    10477: 270,  # battery charge allowance RAW 270, low word
+    10478: 0x0000,  # battery discharge allowance RAW 25650, high word
+    10479: 25650,  # battery discharge allowance RAW 25650, low word
     35137: 0x0000,  # inverter power 1496 W, high word (int32)
     35138: 0x05D8,  # inverter power 1496 W, low word
     35139: 0x0000,  # grid exchange +33 W, high word (int32; sign pending)

@@ -28,7 +28,7 @@ Three FC03 batches per cycle: `35181 ×4`, `35137 ×4`, `35301 ×2`.
 
 ## Slow Tier (`goodwe_eha_slow`, default `10 s`)
 
-Twenty-three FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35191 ×4`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`.
+Thirty-eight FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35191 ×8`, `33006 ×2`, `35141 ×4`, `35180 ×1`, `35185 ×2`, `35345 ×4`, `35353 ×12`, `35365 ×1`, `35368 ×1`, `36001 ×1`, `36003 ×1`, `36010 ×4`, `36014 ×1`, `36033 ×2`, `36041 ×2`, `10476 ×4`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`.
 
 ### Inverter — Status & Rated Power
 
@@ -59,16 +59,50 @@ All PV string voltage/current registers are decoded as **unsigned** `U16` (`uint
 ### Inverter — PV Energy Totals (`35191..35194`, ticket #34)
 
 Official map V1.2 rows 70/71 — **absent from the voltrus community transcription**;
-the official PDF is the source of record. Read-only; one `35191 ×4` slow-tier
-batch covers both pairs. Field-verified 2026-12-23 by direct probe.
+the official PDF is the source of record. Read-only; one `35191 ×8` slow-tier
+batch covers both pairs plus Hour-Total (widened from `×4` by ticket #36).
+Field-verified 2026-12-23 by direct probe.
 
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
 | `35191` | 2 | `U32 ×0.1 kWh` | `sensor.inverter_pv_energy_total` | Total PV production since installation. Probe 2026-12-23: raw `21995` → `2199.5 kWh`. |
 | `35193` | 2 | `U32 ×0.1 kWh` | `sensor.inverter_pv_energy_day` | Daily total; midnight reset per official spec — **not yet field-observed**. Probe 2026-12-23: raw `410` → `41.0 kWh`, cross-checked against the owner's app figure. |
 
-`35197` Hour-Total (`U32 ×1 h`) exists on the same map but is deliberately
-not exposed (ticket #34 scope). `35195..35196` are undocumented — untouched.
+`35197` Hour-Total (`U32 ×1 h`) is exposed by ticket #36 via the widened
+batch (see the expanded-telemetry section below). `35195..35196` are
+undocumented — read as part of the widened batch but never decoded or exposed.
+
+### Expanded Read-Only Telemetry (ticket #36)
+
+Owner-approved exposure of the remaining documented read-only registers from
+the 2026-12-23 survey (moderate + high + low value lists; dangerous writable
+registers stay out). Field-probed read-only 2026-12-23, unit 247. Decoded
+where the probe cross-checked the scale; **RAW-ONLY** where it did not —
+raw-only entities carry no device class/unit and an uncertainty note.
+Deferred: `35328` extended warning bits (not probed this session).
+
+| Address | Regs | Official type / scale | Entity ID | Observations & notes |
+|---:|---:|---|---|---|
+| `33006` | 2 | `U32 W` | `sensor.inverter_max_pv_power` | PV array sizing limit. Observed `20000`. |
+| `35141` | 2 | `S32 var` | `sensor.inverter_ac_reactive_power` | Total AC reactive power. Observed `-537 var`. |
+| `35143` | 2 | `S32 VA` | `sensor.inverter_ac_apparent_power` | Total AC apparent power. Observed `2541 VA`; cross-check √(S²−Q²) ≈ 2483 W ≈ live inverter power. |
+| `35185` | 1 | `U16` bitfield | `sensor.inverter_warning_code` | **RAW-ONLY.** Observed `0` (no warnings); the official bit table was not extracted — no guessed decoding. |
+| `35186` | 1 | `U16` | `sensor.inverter_safety_country` | **RAW-ONLY.** Observed `9`; country labels not confirmable from the primary source. |
+| `35197` | 2 | `U32 ×1 h` | `sensor.inverter_hour_total` | Accumulated running hours; reset via `45217` (do not touch). Observed `1156`, +1 h since the morning probe ✓. |
+| `35345..35348` | 1 each | `U16 ×0.1 A` | `sensor.inverter_mppt1..4_current` | MPPT total currents (not per-string). Observed `4.5/4.6/5.1/0.0 A`. |
+| `35353..35358` | 2 each | `S32 var` | `sensor.inverter_phase_r/s/t_reactive_power` | Per-phase reactive power. R `-537`; S/T `0` (single-phase install). |
+| `35359..35364` | 2 each | `S32 VA` | `sensor.inverter_phase_r/s/t_apparent_power` | Per-phase apparent power. R `2570`; S/T `0` (single-phase install). |
+| `35365` | 1 | `U16` | `sensor.inverter_iso_value_raw` | **RAW-ONLY.** Observed `7140`; the PDF's "SF 10, KΩ" would read 71 400 kΩ (implausible) — unit ambiguity unresolved. |
+| `35368` | 1 | `S16 ×0.1 °C` | `sensor.inverter_bms_temperature_raw` | **RAW-ONLY.** Observed `0`; scale unverified in field — firmware may not populate. |
+| `36001` | 1 | `U16` | `sensor.inverter_rssi_raw` | **RAW-ONLY.** Observed `0`; the LAN dongle has no WiFi radio. |
+| `35180` | 1 | `U16 ×0.1 V` | `sensor.battery_voltage` | Battery pack voltage. Observed `3823` → `382.3 V`. |
+| `10476` | 2 | `U32` | `sensor.battery_charge_allowance_raw` | **RAW-ONLY.** Observed `270` raw at SOC 49%; ×0.1 kWh vs Wh scales contradict; parallel-system mirrors, not field-validated. |
+| `10478` | 2 | `U32` | `sensor.battery_discharge_allowance_raw` | **RAW-ONLY.** Observed `25650` raw; same scale contradiction as `10476`. |
+| `36003` | 1 | `U16` enum | `sensor.meter_connect_status` | CT wiring check: `0` not checked, `1` connect correctly, `2` connect reverse (CT), `4` connect incorrectly; other bit patterns render `unknown (<code>)`. Observed `0`. |
+| `36010..36013` | 1 each | `S16 ×0.001` | `sensor.meter_power_factor_r/s/t/total` | Power factors. Observed `0.083/1.0/1.0/0.083` (S/T `1.0` = single-phase zero-fill, not meaningful). |
+| `36014` | 1 | `U16 ×0.01 Hz` | `sensor.meter_frequency` | Grid frequency at the meter. Observed `5001` → `50.01 Hz`. |
+| `36033` | 2 | `S32 var` | `sensor.meter_total_reactive_power` | Total meter reactive power. Observed `-540 var`. |
+| `36041` | 2 | `S32 VA` | `sensor.meter_total_apparent_power` | Total meter apparent power. Observed `733 VA`. |
 
 ### Inverter — Per-Phase V/I/Frequency/Power (`35121..35135`)
 

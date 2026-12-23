@@ -123,6 +123,26 @@ from .const import (
     PV_BLOCK_COUNT,
     PV_ENERGY_BLOCK_ADDRESS,
     PV_ENERGY_BLOCK_COUNT,
+    # Ticket #36 (T15) expanded telemetry
+    AC_APPARENT_POWER_ADDRESS,
+    AC_REACTIVE_POWER_ADDRESS,
+    BATTERY1_VOLTAGE_ADDRESS,
+    BATTERY_ALLOW_WH_BLOCK_ADDRESS,
+    BMS_TEMPERATURE_ADDRESS,
+    HOUR_TOTAL_ADDRESS,
+    ISO_VALUE_ADDRESS,
+    MAX_PV_POWER_ADDRESS,
+    METER_CONNECT_STATUSES,
+    METER_CONNECT_STATUS_ADDRESS,
+    METER_FREQUENCY_ADDRESS,
+    METER_POWER_FACTOR_BLOCK_ADDRESS,
+    METER_TOTAL_APPARENT_ADDRESS,
+    METER_TOTAL_REACTIVE_ADDRESS,
+    MPPT_CURRENT_BLOCK_ADDRESS,
+    PHASE_VAR_BLOCK_ADDRESS,
+    RSSI_ADDRESS,
+    SAFETY_COUNTRY_ADDRESS,
+    WARNING_CODE_ADDRESS,
     PV_POWER_ADDRESS,
     RATED_POWER_ADDRESS,
     R_PHASE_CURRENT_ADDRESS,
@@ -150,6 +170,7 @@ from .const import (
     T_PHASE_POWER_ADDRESS,
     T_PHASE_VOLTAGE_ADDRESS,
     PV_ENERGY_SCALE,
+    POWER_FACTOR_SCALE,
     VOLTAGE_SCALE,
     WORK_MODES,
     WORK_MODE_ADDRESS,
@@ -191,6 +212,37 @@ DATA_KEY_PV_POWER = "pv_power"
 # Ticket #34: PV energy counters (35191 E-Total / 35193 E-Day, U32 x0.1 kWh)
 DATA_KEY_PV_ENERGY_TOTAL = "pv_energy_total"
 DATA_KEY_PV_ENERGY_DAY = "pv_energy_day"
+# Ticket #36 (T15): expanded read-only telemetry data keys
+DATA_KEY_MAX_PV_POWER = "max_pv_power"
+DATA_KEY_AC_REACTIVE_POWER = "ac_reactive_power"
+DATA_KEY_AC_APPARENT_POWER = "ac_apparent_power"
+DATA_KEY_BATTERY1_VOLTAGE = "battery1_voltage"
+DATA_KEY_WARNING_CODE_RAW = "warning_code_raw"
+DATA_KEY_SAFETY_COUNTRY_RAW = "safety_country_raw"
+DATA_KEY_HOUR_TOTAL = "hour_total"
+DATA_KEY_MPPT1_CURRENT = "mppt1_current"
+DATA_KEY_MPPT2_CURRENT = "mppt2_current"
+DATA_KEY_MPPT3_CURRENT = "mppt3_current"
+DATA_KEY_MPPT4_CURRENT = "mppt4_current"
+DATA_KEY_INVERTER_REACTIVE_POWER_R = "inverter_reactive_power_r"
+DATA_KEY_INVERTER_REACTIVE_POWER_S = "inverter_reactive_power_s"
+DATA_KEY_INVERTER_REACTIVE_POWER_T = "inverter_reactive_power_t"
+DATA_KEY_INVERTER_APPARENT_POWER_R = "inverter_apparent_power_r"
+DATA_KEY_INVERTER_APPARENT_POWER_S = "inverter_apparent_power_s"
+DATA_KEY_INVERTER_APPARENT_POWER_T = "inverter_apparent_power_t"
+DATA_KEY_ISO_VALUE_RAW = "iso_value_raw"
+DATA_KEY_BMS_TEMPERATURE_RAW = "bms_temperature_raw"
+DATA_KEY_RSSI_RAW = "rssi_raw"
+DATA_KEY_METER_CONNECT_STATUS = "meter_connect_status"
+DATA_KEY_METER_POWER_FACTOR_R = "meter_power_factor_r"
+DATA_KEY_METER_POWER_FACTOR_S = "meter_power_factor_s"
+DATA_KEY_METER_POWER_FACTOR_T = "meter_power_factor_t"
+DATA_KEY_METER_POWER_FACTOR_TOTAL = "meter_power_factor_total"
+DATA_KEY_METER_FREQUENCY = "meter_frequency"
+DATA_KEY_METER_TOTAL_REACTIVE_POWER = "meter_total_reactive_power"
+DATA_KEY_METER_TOTAL_APPARENT_POWER = "meter_total_apparent_power"
+DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW = "battery_charge_allowance_raw"
+DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW = "battery_discharge_allowance_raw"
 DATA_KEY_INVERTER_POWER = "inverter_power"
 DATA_KEY_GRID_EXCHANGE = "grid_exchange"
 DATA_KEY_SOC = "soc"
@@ -525,6 +577,52 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         pv_energy = await self._client.read_holding_registers(
             PV_ENERGY_BLOCK_ADDRESS, PV_ENERGY_BLOCK_COUNT
         )
+        # Ticket #36 (T15): expanded read-only telemetry batches.
+        max_pv = await self._client.read_holding_registers(
+            MAX_PV_POWER_ADDRESS, 2
+        )
+        ac_var = await self._client.read_holding_registers(
+            AC_REACTIVE_POWER_ADDRESS, 4
+        )
+        batt_v = await self._client.read_holding_registers(
+            BATTERY1_VOLTAGE_ADDRESS, 1
+        )
+        warn = await self._client.read_holding_registers(
+            WARNING_CODE_ADDRESS, 2
+        )
+        mppt_i = await self._client.read_holding_registers(
+            MPPT_CURRENT_BLOCK_ADDRESS, 4
+        )
+        phase_var = await self._client.read_holding_registers(
+            PHASE_VAR_BLOCK_ADDRESS, 12
+        )
+        iso = await self._client.read_holding_registers(
+            ISO_VALUE_ADDRESS, 1
+        )
+        bms_t = await self._client.read_holding_registers(
+            BMS_TEMPERATURE_ADDRESS, 1
+        )
+        rssi = await self._client.read_holding_registers(
+            RSSI_ADDRESS, 1
+        )
+        meter_conn = await self._client.read_holding_registers(
+            METER_CONNECT_STATUS_ADDRESS, 1
+        )
+        meter_pf = await self._client.read_holding_registers(
+            METER_POWER_FACTOR_BLOCK_ADDRESS, 4
+        )
+        meter_f = await self._client.read_holding_registers(
+            METER_FREQUENCY_ADDRESS, 1
+        )
+        meter_var = await self._client.read_holding_registers(
+            METER_TOTAL_REACTIVE_ADDRESS, 2
+        )
+        meter_va = await self._client.read_holding_registers(
+            METER_TOTAL_APPARENT_ADDRESS, 2
+        )
+        batt_allow = await self._client.read_holding_registers(
+            BATTERY_ALLOW_WH_BLOCK_ADDRESS, 4
+        )
         phase = await self._client.read_holding_registers(
             PER_PHASE_BLOCK_ADDRESS, PER_PHASE_BLOCK_COUNT
         )
@@ -646,6 +744,85 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             ),
             DATA_KEY_PV_ENERGY_DAY: uint32_scaled(
                 pv_energy[2:4], PV_ENERGY_SCALE
+            ),
+            # Hour-Total rides the widened 35191 x8 batch (ticket #36).
+            DATA_KEY_HOUR_TOTAL: uint32(pv_energy[6:8]),
+        }
+
+        # Ticket #36 (T15): expanded read-only telemetry. Decoded where
+        # the 2026-12-23 probe cross-checked the scale; raw_value where
+        # it did not (raw-only entities — see docs/registers.md).
+        expanded_data = {
+            DATA_KEY_MAX_PV_POWER: uint32(max_pv),
+            DATA_KEY_AC_REACTIVE_POWER: int32_signed(ac_var[0:2]),
+            DATA_KEY_AC_APPARENT_POWER: int32_signed(ac_var[2:4]),
+            DATA_KEY_BATTERY1_VOLTAGE: uint16_scaled(
+                batt_v[0:1], VOLTAGE_SCALE
+            ),
+            DATA_KEY_WARNING_CODE_RAW: raw_value(warn[0:1]),
+            DATA_KEY_SAFETY_COUNTRY_RAW: raw_value(warn[1:2]),
+            DATA_KEY_MPPT1_CURRENT: uint16_scaled(
+                mppt_i[0:1], CURRENT_SCALE
+            ),
+            DATA_KEY_MPPT2_CURRENT: uint16_scaled(
+                mppt_i[1:2], CURRENT_SCALE
+            ),
+            DATA_KEY_MPPT3_CURRENT: uint16_scaled(
+                mppt_i[2:3], CURRENT_SCALE
+            ),
+            DATA_KEY_MPPT4_CURRENT: uint16_scaled(
+                mppt_i[3:4], CURRENT_SCALE
+            ),
+            DATA_KEY_INVERTER_REACTIVE_POWER_R: int32_signed(
+                phase_var[0:2]
+            ),
+            DATA_KEY_INVERTER_REACTIVE_POWER_S: int32_signed(
+                phase_var[2:4]
+            ),
+            DATA_KEY_INVERTER_REACTIVE_POWER_T: int32_signed(
+                phase_var[4:6]
+            ),
+            DATA_KEY_INVERTER_APPARENT_POWER_R: int32_signed(
+                phase_var[6:8]
+            ),
+            DATA_KEY_INVERTER_APPARENT_POWER_S: int32_signed(
+                phase_var[8:10]
+            ),
+            DATA_KEY_INVERTER_APPARENT_POWER_T: int32_signed(
+                phase_var[10:12]
+            ),
+            DATA_KEY_ISO_VALUE_RAW: raw_value(iso),
+            DATA_KEY_BMS_TEMPERATURE_RAW: raw_value(bms_t),
+            DATA_KEY_RSSI_RAW: raw_value(rssi),
+            DATA_KEY_METER_CONNECT_STATUS: enum_label(
+                meter_conn[0], METER_CONNECT_STATUSES
+            ),
+            DATA_KEY_METER_POWER_FACTOR_R: int16_scaled(
+                meter_pf[0:1], POWER_FACTOR_SCALE
+            ),
+            DATA_KEY_METER_POWER_FACTOR_S: int16_scaled(
+                meter_pf[1:2], POWER_FACTOR_SCALE
+            ),
+            DATA_KEY_METER_POWER_FACTOR_T: int16_scaled(
+                meter_pf[2:3], POWER_FACTOR_SCALE
+            ),
+            DATA_KEY_METER_POWER_FACTOR_TOTAL: int16_scaled(
+                meter_pf[3:4], POWER_FACTOR_SCALE
+            ),
+            DATA_KEY_METER_FREQUENCY: uint16_scaled(
+                meter_f[0:1], FREQUENCY_SCALE
+            ),
+            DATA_KEY_METER_TOTAL_REACTIVE_POWER: int32_signed(
+                meter_var[0:2]
+            ),
+            DATA_KEY_METER_TOTAL_APPARENT_POWER: int32_signed(
+                meter_va[0:2]
+            ),
+            DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW: raw_value(
+                batt_allow[0:2]
+            ),
+            DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW: raw_value(
+                batt_allow[2:4]
             ),
         }
 
@@ -774,6 +951,7 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             DATA_KEY_RATED_POWER_RAW: raw_value(rated),
             **pv_data,
             **pv_energy_data,
+            **expanded_data,
             **phase_data,
             # PROMOTED 2026-12-22: x1 W confirmed by two-state field
             # evidence (tracks house load in discharge and charge states).
