@@ -54,6 +54,7 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_EXPORT_LIMIT_ENABLE_A,
     DATA_KEY_EXPORT_LIMIT_ENABLE_B,
     DATA_KEY_FAST_CHARGE_ENABLE,
+    DATA_KEY_FAST_CHARGE_ENABLE_RAW,
     DATA_KEY_FAST_CHARGE_STOP_SOC,
     DATA_KEY_TOU_MASTER_SWITCH,
     DATA_KEY_WORK_MODE_SETTING,
@@ -180,6 +181,24 @@ class TestConfigDecodes:
             assert data[DATA_KEY_FAST_CHARGE_STOP_SOC] == 100
             # 47612: TOU master switch — observed 1 (On).
             assert data[DATA_KEY_TOU_MASTER_SWITCH] == "On"
+        finally:
+            await coord.async_shutdown()
+
+    async def test_fast_charge_enable_raw_key_tracks_register(self, dongle, hass):
+        """Ticket #30 (T12): the lever switch consumes the RAW 47545 value.
+
+        Entity state must not depend on translation strings (the label key
+        stays sensor-facing); the raw key mirrors the register 1:1.
+        """
+        coord = _seeded_slow(dongle, hass)
+        try:
+            await coord.async_config_entry_first_refresh()
+            assert coord.data[DATA_KEY_FAST_CHARGE_ENABLE_RAW] == 0
+            # Field-proven state from the 2026-12-23 session: enable=1.
+            dongle.slave.registers[FAST_CHARGE_ENABLE_ADDRESS] = 1
+            await coord.async_refresh()
+            assert coord.data[DATA_KEY_FAST_CHARGE_ENABLE_RAW] == 1
+            assert coord.data[DATA_KEY_FAST_CHARGE_ENABLE] == "Enabled"
         finally:
             await coord.async_shutdown()
 

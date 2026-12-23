@@ -288,14 +288,24 @@ TOU_GROUPS_TOTAL = 8  # layout fact: 8 time groups x 6 registers @ 47547 (vault 
 TOU_TABLE_READ_COUNT = TOU_GROUPS_TOTAL * TOU_SLOT_REGISTERS  # 48 regs: 47547-47594
 TOU_TYPE_BYTE_OFFSET = 2  # type byte (arm semantics) inside each slot block
 
-# Whitelist of writable addresses: TOU slot type bytes ONLY (the field-
-# proven lever writes, 2026-12-22: FC16 qty=1, effect in <60 s, persisted
-# for hours). Extend only with addresses proven writable by supervised
-# probing (ticket #18 method).
+# Writable-address whitelist: TOU slot type bytes (the field-proven lever
+# writes, 2026-12-22: FC16 qty=1, effect in <60 s, persisted for hours)
+# plus the fast-charge pair (ticket #30 / T12 — proven writable AND
+# functional in the 2026-12-23 supervised session, issue #18 / vault A.6:
+# enable engages ~10 kW grid charge, stop SOC gates the firmware auto-stop
+# exactly at target). Extend only with addresses proven writable by
+# supervised probing (ticket #18 method).
 TOU_TYPE_BYTE_ADDRESSES = frozenset(
     TOU_SLOT_TABLE_ADDRESS + group * TOU_SLOT_REGISTERS + TOU_TYPE_BYTE_OFFSET
     for group in range(TOU_GROUPS)
 )  # {47549, 47555}
+
+FAST_CHARGE_ADDRESSES = frozenset(
+    {FAST_CHARGE_ENABLE_ADDRESS, FAST_CHARGE_STOP_SOC_ADDRESS}
+)  # {47545, 47546}
+
+#: Every field-proven writable address the control guard accepts.
+CONTROL_WRITABLE_ADDRESSES = TOU_TYPE_BYTE_ADDRESSES | FAST_CHARGE_ADDRESSES
 
 # --- TOU read-back + discovery watchdog (ticket #16) -----------------------
 # The slow tier reads the FULL 8-group table every cycle (~10 s) — the
@@ -308,6 +318,8 @@ WATCHDOG_CONFIRM_POLLS = 3  # consecutive confirming polls before an action
 EVENT_TOU_GROUP_CHANGED = "goodwe_eha_tou_group_changed"
 # Ticket #17: the automation-facing lever service (goodwe_eha.set_tou_group).
 SERVICE_SET_TOU_GROUP = "set_tou_group"
+# Ticket #30 (T12): the fast-charge lever service (goodwe_eha.set_fast_charge).
+SERVICE_SET_FAST_CHARGE = "set_fast_charge"
 
 # 47606 / 47616: RAW-ONLY per the ticket #16 kill criteria — the official
 # map/vault claim per-mille scaling, but the only field observations are

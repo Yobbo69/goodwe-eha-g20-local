@@ -251,6 +251,7 @@ DATA_KEY_EXPORT_LIMIT_B = "export_limit_b"
 DATA_KEY_EMS_MODE_B = "ems_mode_b"
 DATA_KEY_EMS_POWER_SET_B = "ems_power_set_b"
 DATA_KEY_FAST_CHARGE_ENABLE = "fast_charge_enable"
+DATA_KEY_FAST_CHARGE_ENABLE_RAW = "fast_c..._raw"
 DATA_KEY_FAST_CHARGE_STOP_SOC = "fast_charge_stop_soc"
 DATA_KEY_TOU_MASTER_SWITCH = "tou_master_switch"
 # Ticket #16 read-back: the decoded 8-group TOU slot table plus the two
@@ -803,6 +804,10 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             DATA_KEY_FAST_CHARGE_ENABLE: enum_label(
                 fast_charge[0], ENABLED_DISABLED
             ),
+            # Ticket #30 (T12): raw mirror for the fast-charge lever
+            # switch — entity state must not depend on translation
+            # strings (the label key stays sensor-facing).
+            DATA_KEY_FAST_CHARGE_ENABLE_RAW: int(fast_charge[0]),
             DATA_KEY_FAST_CHARGE_STOP_SOC: uint16(fast_charge[1:2]),
             DATA_KEY_TOU_MASTER_SWITCH: enum_label(tou[0], ON_OFF),
             # Ticket #16 read-back: the decoded slot table + raw-only
@@ -907,6 +912,12 @@ class GoodWeEhaRuntimeData:
     # platform at setup (control opt-in only). Same shutdown contract
     # as the sensor manager.
     tou_switch_manager: TouSwitchManager | None = None
+    # Ticket #30 (T12): the stop-SOC slider snapshot for the fast-charge
+    # lever. The number platform seeds/tracks it until the user's first
+    # interaction; the fast-charge switch consumes it on turn-on. None =
+    # untouched/unavailable -> the switch falls back to the device's
+    # current 47546 target.
+    fast_charge_target: int | None = None
     # Exact platforms forwarded in async_setup_entry (used by unload so
     # reconfigure mutations of entry.data never mismatch unload).
     loaded_platforms: tuple[Platform, ...] = ()

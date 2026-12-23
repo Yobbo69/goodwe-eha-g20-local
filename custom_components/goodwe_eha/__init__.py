@@ -67,18 +67,27 @@ from .const import (
     DOMAIN,
     FAST_SCAN_INTERVAL,
     INVERTER_MODEL,
+    SERVICE_SET_FAST_CHARGE,
     SERVICE_SET_TOU_GROUP,
     SLOW_SCAN_INTERVAL,
     TOU_GROUPS_TOTAL,
 )
 from .control import ControlWriteError, ControlWritePath, WriteVerifyMismatch
 from .coordinator import (
+    DATA_KEY_FAST_CHARGE_ENABLE_RAW,
+    DATA_KEY_FAST_CHARGE_STOP_SOC,
     DATA_KEY_TOU_SLOTS,
     GoodWeDiagnosticCoordinator,
     GoodWeEhaConfigEntry,
     GoodWeEhaRuntimeData,
     GoodWeFastCoordinator,
     GoodWeSlowCoordinator,
+)
+from .fastcharge import (
+    FAST_CHARGE_STOP_SOC_MAX,
+    FAST_CHARGE_STOP_SOC_MIN,
+    disable_fast_charge,
+    enable_fast_charge,
 )
 from .modbus import GoodWeModbusClient, GoodWeModbusError
 from .tou import type_byte_address
@@ -94,16 +103,18 @@ NOTIFICATION_ID_CONTROL_MISMATCH = "goodwe_eha_control_verify_mismatch"
 
 
 def _platforms_for(entry: GoodWeEhaConfigEntry) -> list[Platform]:
-    """The platforms this entry loads: sensor always, switch under opt-in.
+    """The platforms this entry loads: sensor always, switch+number under opt-in.
 
     Ticket #17: the lever-switch platform is the write surface, so it
     is forwarded only when ``enable_control`` is true — with control
     off the entry keeps the v0.1.0 read-only promise (zero switch
-    entities, zero write function codes).
+    entities, zero write function codes). Ticket #30 (T12) rides the
+    same gate: the fast-charge lever switch and its stop-SOC slider.
     """
     platforms = list(PLATFORMS)
     if _control_enabled(entry):
         platforms.append(Platform.SWITCH)
+        platforms.append(Platform.NUMBER)
     return platforms
 
 
@@ -200,8 +211,43 @@ _SET_TOU_GROUP_SCHEMA = probatio.Schema(
 )
 
 
+def _strict_stop_soc(value: Any) -> int:
+    """Accept ints, integer-valued floats, and numeric strings; reject bool/fractions."""
+    if isinstance(value, bool):
+        raise probatio.Invalid("stop SOC must be an integer, not a boolean")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if value.is_integer():
+            return int(value)
+        raise probatio.Invalid("stop SOC must be an integer")
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError as err:
+            raise probatio.Invalid("stop SOC must be an integer") from err
+    raise probatio.Invalid("stop SOC must be an integer")
+
+
+#: Schema for ``goodwe_eha.set_fast_charge`` (ticket #30 / T12). The
+#: stop-SOC range is ticket-locked (10-100 %); the orchestration layer
+#: re-validates before any write (defence in depth).
+_SET_FAST_CHARGE_SCHEMA = probatio.Schema(
+    {
+        probatio.Required("enabled"): cv.boolean,
+        probatio.Optional("stop_soc"): probatio.All(
+            _strict_stop_soc,
+            probatio.Range(
+                min=FAST_CHARGE_STOP_SOC_MIN, max=FAST_CHARGE_STOP_SOC_MAX
+            ),
+        ),
+        probatio.Optional("entry_id"): str,
+    }
+)
+
+
 def _resolve_entry(
-    hass: HomeAssistant, entry_id: str | None
+    hass: HomeAssistant, entry_id: str | None, *, service: str = "set_tou_group"
 ) -> tuple[GoodWeEhaConfigEntry | None, str | None]:
     """Resolve the target loaded config entry (supporting multi-entry setups)."""
     entries = hass.config_entries.async_entries(DOMAIN)
@@ -215,7 +261,7 @@ def _resolve_entry(
                 return entry, None
         return (
             None,
-            f"set_tou_group: config entry '{entry_id}' is not loaded; "
+            f"{service}: config entry '{entry_id}' is not loaded; "
             "no write attempted.",
         )
 
@@ -227,23 +273,26 @@ def _resolve_entry(
     if not loaded:
         return (
             None,
-            "set_tou_group: no loaded GoodWe EHA entry; no write attempted.",
+            f"{service}: no loaded GoodWe EHA entry; no write attempted.",
         )
+
     if len(loaded) == 1:
         return loaded[0], None
+
     with_control = [e for e in loaded if e.runtime_data.control is not None]
     if len(with_control) == 1:
         return with_control[0], None
     return (
         None,
-        "set_tou_group: multiple GoodWe EHA entries are loaded; specify entry_id.",
+        f"{service}: multiple GoodWe EHA entries are loaded; specify entry_id.",
     )
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the domain: register ``set_tou_group`` (ticket #17).
+    """Set up the domain: register ``set_tou_group`` (#17) and
+    ``set_fast_charge`` (#30).
 
-    The service is the automation-facing lever API. It never bypasses
+    The services are the automation-facing lever APIs. They never bypass
     #15's guarded write path: whitelist, fresh read-modify-write,
     per-register cooldown, rolling 24h budget and write-then-verify all
     apply. Every rejection or failure surfaces via log, persistent
@@ -318,6 +367,88 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         SERVICE_SET_TOU_GROUP,
         _handle_set_tou_group,
         schema=_SET_TOU_GROUP_SCHEMA,
+    )
+
+    async def _handle_set_fast_charge(call: ServiceCall) -> None:
+        """Ticket #30 (T12): the fast-charge lever service.
+
+        Same guarded path and notification discipline as
+        ``set_tou_group`` — enable writes the 47546 target FIRST then
+        47545=1 (a failed target write aborts before the enable);
+        disable writes 47545=0 only. ``stop_soc`` is rejected together
+        with ``enabled=false`` (meaningless combination).
+        """
+        enabled: bool = call.data["enabled"]
+        stop_soc: int | None = call.data.get("stop_soc")
+        entry_id: str | None = call.data.get("entry_id")
+        if not enabled and stop_soc is not None:
+            msg = (
+                "set_fast_charge: stop_soc is only meaningful when enabling "
+                "(disabling writes 47545=0 only); no write attempted."
+            )
+            _LOGGER.warning("%s", msg)
+            await notify_control(msg)
+            raise ServiceValidationError(msg)
+        entry, resolve_err = _resolve_entry(
+            hass, entry_id, service="set_fast_charge"
+        )
+        if entry is None:
+            assert_msg = (
+                resolve_err
+                or "set_fast_charge: no loaded GoodWe EHA entry; no write attempted."
+            )
+            _LOGGER.warning("%s", assert_msg)
+            await notify_control(assert_msg)
+            raise ServiceValidationError(assert_msg)
+        runtime = entry.runtime_data
+        control = runtime.control
+        if control is None:
+            msg = (
+                "set_fast_charge: control is not enabled for this entry "
+                "(enable_control option); no write attempted."
+            )
+            _LOGGER.warning("set_fast_charge: control disabled; untouched")
+            await notify_control(msg)
+            raise ServiceValidationError(msg)
+        data = runtime.slow.serveable_data or {}
+        current_enable = data.get(DATA_KEY_FAST_CHARGE_ENABLE_RAW)
+        current_stop_soc = data.get(DATA_KEY_FAST_CHARGE_STOP_SOC)
+        try:
+            if enabled:
+                await enable_fast_charge(
+                    control,
+                    stop_soc=stop_soc,
+                    current_stop_soc=current_stop_soc,
+                    current_enable=current_enable,
+                )
+            else:
+                await disable_fast_charge(
+                    control, current_enable=current_enable
+                )
+        except WriteVerifyMismatch as err:
+            # The write path notified via the dedicated mismatch sink;
+            # the lever switch recovers on the next slow-tier read-back.
+            raise HomeAssistantError(str(err)) from err
+        except (ControlWriteError, ValueError) as err:
+            # Guard rejection (already notified) or validation reject
+            # (raised before any write).
+            raise ServiceValidationError(str(err)) from err
+        except GoodWeModbusError as err:
+            # Wire failure; the write path already notified.
+            _LOGGER.warning("set_fast_charge: wire failure: %s", err)
+            raise HomeAssistantError(str(err)) from err
+        _LOGGER.info(
+            "set_fast_charge: %s (stop_soc=%s)",
+            "enabled" if enabled else "disabled",
+            stop_soc if stop_soc is not None else "kept",
+        )
+        await runtime.slow.async_request_refresh()
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_FAST_CHARGE,
+        _handle_set_fast_charge,
+        schema=_SET_FAST_CHARGE_SCHEMA,
     )
     return True
 

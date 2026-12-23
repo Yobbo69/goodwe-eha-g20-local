@@ -1,9 +1,10 @@
-"""TOU lever switches + ``set_tou_group`` service wiring (ticket #17).
+"""Control-gated lever switches: TOU time groups (#17) + fast charge (#30).
 
 The control-gated write surface: one switch per CONFIGURED time group
-(the platform is loaded only under the ``enable_control`` opt-in, so
-control-off entries keep the v0.1.0 read-only promise — zero write
-function codes, zero dead controls for the empty groups 3-8).
+plus the fast-charge lever (the platform is loaded only under the
+``enable_control`` opt-in, so control-off entries keep the v0.1.0
+read-only promise — zero write function codes, zero dead controls for
+the empty groups 3-8).
 
 Design settled in the 2026-12-22 grilling; field evidence in vault
 A.4 / the 2026-12-22 soak (group-2 lever verified bidirectionally,
@@ -58,10 +59,13 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .control import ControlWriteError, ControlWritePath, WriteVerifyMismatch
 from .coordinator import (
+    DATA_KEY_FAST_CHARGE_ENABLE_RAW,
+    DATA_KEY_FAST_CHARGE_STOP_SOC,
     DATA_KEY_TOU_SLOTS,
     GoodWeEhaConfigEntry,
     GoodWeTierCoordinator,
 )
+from .fastcharge import disable_fast_charge, enable_fast_charge
 from .modbus import GoodWeModbusError
 from .sensor import _device_info
 from .tou import SlotGroup, type_byte_address
@@ -203,6 +207,143 @@ class TouGroupSwitch(CoordinatorEntity[GoodWeTierCoordinator], SwitchEntity):
         await self.coordinator.async_request_refresh()
 
 
+class FastChargeSwitch(CoordinatorEntity[GoodWeTierCoordinator], SwitchEntity):
+    """Fast-charge lever switch (ticket #30 / T12).
+
+    State = the 47545 read-back at slow-tier cadence. **Enabled is not
+    charging**: the register does not self-reset after the firmware
+    auto-stop (field-proven 2026-12-23, vault A.6), so the switch can
+    read ON while the function sits idle. The enabled≠charging copy
+    lives in the set_fast_charge service description and registers.md
+    (hassfest forbids entity ``description`` translations).
+
+    Turn-on consumes the stop-SOC slider snapshot (the runtime holder
+    the number platform maintains; falls back to the device's current
+    47546 when the slider is unavailable) and writes the target (47546)
+    BEFORE the enable (47545=1) through #15's guarded path — a failed
+    target write aborts before the enable, so fast charge never engages
+    on a stale target. Turn-off writes 47545=0 only (restore-to-0).
+    Skip-if-unchanged: enabling when the device already holds both
+    values sends zero FC16 (SEMS write endurance).
+    """
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: GoodWeTierCoordinator,
+        entry: GoodWeEhaConfigEntry,
+    ) -> None:
+        """Bind to the slow tier; identity is fixed (no discovery)."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}-inverter-fast_charge_lever"
+        self._attr_device_info = _device_info(entry, "inverter")
+        self._attr_translation_key = "fast_charge_lever"
+        # Set on a verify mismatch; cleared on the next slow-tier
+        # read-back (same non-sticky blip semantics as TouGroupSwitch).
+        self._write_failed = False
+
+    @property
+    def _control(self) -> ControlWritePath | None:
+        """The entry's guarded write path (None = control off)."""
+        entry = self.coordinator.config_entry
+        runtime = getattr(entry, "runtime_data", None)
+        return getattr(runtime, "control", None)
+
+    @property
+    def _current_enable(self) -> int | None:
+        """The raw 47545 read-back (None while the tier is unavailable)."""
+        data = self.coordinator.serveable_data
+        if data is None:
+            return None
+        return data.get(DATA_KEY_FAST_CHARGE_ENABLE_RAW)
+
+    @property
+    def _current_stop_soc(self) -> int | None:
+        """The raw 47546 read-back (fallback target when no slider)."""
+        data = self.coordinator.serveable_data
+        if data is None:
+            return None
+        return data.get(DATA_KEY_FAST_CHARGE_STOP_SOC)
+
+    @callback
+    def mark_write_failed(self) -> None:
+        """Mark the switch unavailable after a verify mismatch."""
+        self._write_failed = True
+        self.async_write_ha_state()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """A fresh read-back arrived: any mismatch mark is stale."""
+        self._write_failed = False
+        super()._handle_coordinator_update()
+
+    @property
+    def available(self) -> bool:
+        """Tier available, control present, read-back known, write healthy."""
+        return (
+            not self._write_failed
+            and self.coordinator.is_available
+            and self._control is not None
+            and self._current_enable is not None
+        )
+
+    @property
+    def is_on(self) -> bool:
+        """The 47545 read-back (False while unavailable)."""
+        return self._current_enable == 1
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable fast charge: slider snapshot target first, then 47545=1."""
+        entry = self.coordinator.config_entry
+        runtime = getattr(entry, "runtime_data", None)
+        target = getattr(runtime, "fast_charge_target", None)
+        if target is None:
+            # Slider unavailable/disabled: keep the device's current target.
+            target = self._current_stop_soc
+        await self._lever_write(True, target)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable fast charge: 47545=0 only (restore-to-0)."""
+        await self._lever_write(False, None)
+
+    async def _lever_write(self, enable: bool, stop_soc: int | None) -> None:
+        """One guarded enable/disable cycle; failures raise HomeAssistantError."""
+        control = self._control
+        if control is None:
+            message = "control is not enabled (fast-charge lever)"
+            _LOGGER.warning("fast-charge write skipped: %s", message)
+            raise HomeAssistantError(message)
+        try:
+            if enable:
+                await enable_fast_charge(
+                    control,
+                    stop_soc=stop_soc,
+                    current_stop_soc=self._current_stop_soc,
+                    current_enable=self._current_enable,
+                )
+            else:
+                await disable_fast_charge(control, current_enable=self._current_enable)
+        except WriteVerifyMismatch as err:
+            # The value did not stick (suspected SEMS/cloud revert): blip
+            # unavailable until the next slow-tier read-back recovers it.
+            # Never blind-retry (write path notified).
+            self._write_failed = True
+            self.async_write_ha_state()
+            raise HomeAssistantError(str(err)) from err
+        except (ControlWriteError, ValueError) as err:
+            # Cooldown / budget / whitelist rejection (write path already
+            # notified) or a validation reject (raised before any write).
+            raise HomeAssistantError(str(err)) from err
+        except GoodWeModbusError as err:
+            # Wire failure: the write path already notified; the switch
+            # stays available (state follows the read-back).
+            _LOGGER.warning("fast-charge write failed on the wire: %s", err)
+            raise HomeAssistantError(str(err)) from err
+        self._write_failed = False
+        await self.coordinator.async_request_refresh()
+
+
 class TouSwitchManager:
     """Owns the lever-switch lifecycle for the TOU slot table.
 
@@ -316,3 +457,7 @@ async def async_setup_entry(
         # Ticket #17: the switch auto-add hangs off the same watchdog
         # exposer list as the summary sensor (confirmed groups only).
         runtime.tou_bridge.add_group_exposer(manager.expose_group)
+    # Ticket #30 (T12): the fast-charge lever is a single static entity
+    # (47545/47546 always exist — no discovery needed), so it joins the
+    # same opt-in-gated switch platform without a manager.
+    async_add_entities([FastChargeSwitch(runtime.slow, entry)])

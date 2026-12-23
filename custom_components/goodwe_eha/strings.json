@@ -404,6 +404,14 @@
       },
       "tou_group_8_lever": {
         "name": "TOU Group 8 Lever"
+      },
+      "fast_charge_lever": {
+        "name": "Fast Charge Lever"
+      }
+    },
+    "number": {
+      "fast_charge_stop_soc_target": {
+        "name": "Fast Charge Stop SOC Target"
       }
     }
   },

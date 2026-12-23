@@ -132,6 +132,10 @@ class TestSwitchExistence:
             for e in ent_reg.entities.values()
             if e.entity_id.startswith("switch.")
             and e.config_entry_id is not None
+            # Ticket #30 (T12): the fast-charge lever is not a time-group
+            # switch; its existence/gating is covered in
+            # test_fast_charge_levers.py.
+            and e.entity_id != "switch.inverter_fast_charge_lever"
         }
         assert switch_ids == set(SWITCH_ENTITY_IDS)
 

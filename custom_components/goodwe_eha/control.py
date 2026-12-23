@@ -15,7 +15,8 @@ The guarded write machinery every control consumer (#16 readback/watchdog,
   keeps the shared TCP stream sane, and the client's own lock serializes
   at the transport level.
 * **Whitelist first.** Only field-proven writable addresses
-  (``TOU_TYPE_BYTE_ADDRESSES``) ever reach the device. Ticket #18 proved
+  (``CONTROL_WRITABLE_ADDRESSES``: the TOU type bytes plus the
+  fast-charge pair, ticket #30) ever reach the device. Ticket #18 proved
   the firmware silently accepts writes to arbitrary addresses (group-3
   region: writable, retained on readback, functionally dead), so device
   feedback alone cannot catch a buggy automation's wrong-address write —
@@ -52,7 +53,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 
 from .const import (
-    TOU_TYPE_BYTE_ADDRESSES,
+    CONTROL_WRITABLE_ADDRESSES,
     WRITE_BUDGET_WINDOW_SECONDS,
     WRITE_COOLDOWN_SECONDS,
     WRITE_DAILY_BUDGET,
@@ -114,7 +115,7 @@ class WriteGuard:
     def __init__(
         self,
         *,
-        allowed_addresses: frozenset[int] = TOU_TYPE_BYTE_ADDRESSES,
+        allowed_addresses: frozenset[int] = CONTROL_WRITABLE_ADDRESSES,
         cooldown_seconds: float = WRITE_COOLDOWN_SECONDS,
         daily_budget: int = WRITE_DAILY_BUDGET,
         budget_window_seconds: float = WRITE_BUDGET_WINDOW_SECONDS,

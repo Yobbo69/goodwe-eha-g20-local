@@ -111,7 +111,10 @@ def make_path(
 
 def test_guard_whitelist_rejects_unproven_addresses() -> None:
     guard = WriteGuard()
-    assert guard.allowed_addresses == frozenset({G1_TYPE, G2_TYPE})
+    # Ticket #30 (T12): the whitelist is the TOU levers PLUS the
+    # fast-charge pair 47545/47546 (proven 2026-12-23 — issue #18 /
+    # vault A.6). Unproven addresses stay rejected.
+    assert guard.allowed_addresses == frozenset({G1_TYPE, G2_TYPE, 47545, 47546})
     guard.check(G1_TYPE)
     with pytest.raises(AddressNotAllowed):
         guard.check(48003)
