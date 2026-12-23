@@ -43,6 +43,96 @@
   },
   "entity": {
     "sensor": {
+      "inverter_max_pv_power": {
+        "name": "Max PV Power"
+      },
+      "inverter_ac_reactive_power": {
+        "name": "AC Reactive Power"
+      },
+      "inverter_ac_apparent_power": {
+        "name": "AC Apparent Power"
+      },
+      "inverter_hour_total": {
+        "name": "Hour Total"
+      },
+      "inverter_mppt1_current": {
+        "name": "MPPT1 Current"
+      },
+      "inverter_mppt2_current": {
+        "name": "MPPT2 Current"
+      },
+      "inverter_mppt3_current": {
+        "name": "MPPT3 Current"
+      },
+      "inverter_mppt4_current": {
+        "name": "MPPT4 Current"
+      },
+      "inverter_phase_r_reactive_power": {
+        "name": "Phase R Reactive Power"
+      },
+      "inverter_phase_s_reactive_power": {
+        "name": "Phase S Reactive Power"
+      },
+      "inverter_phase_t_reactive_power": {
+        "name": "Phase T Reactive Power"
+      },
+      "inverter_phase_r_apparent_power": {
+        "name": "Phase R Apparent Power"
+      },
+      "inverter_phase_s_apparent_power": {
+        "name": "Phase S Apparent Power"
+      },
+      "inverter_phase_t_apparent_power": {
+        "name": "Phase T Apparent Power"
+      },
+      "inverter_warning_code": {
+        "name": "Warning Code"
+      },
+      "inverter_safety_country": {
+        "name": "Safety Country"
+      },
+      "inverter_iso_value": {
+        "name": "ISO Value (Raw)"
+      },
+      "inverter_bms_temperature": {
+        "name": "BMS Temperature (Raw)"
+      },
+      "inverter_rssi": {
+        "name": "RSSI (Raw)"
+      },
+      "battery_voltage": {
+        "name": "Voltage"
+      },
+      "battery_charge_allowance": {
+        "name": "Charge Allowance (Raw)"
+      },
+      "battery_discharge_allowance": {
+        "name": "Discharge Allowance (Raw)"
+      },
+      "meter_connect_status": {
+        "name": "Connect Status"
+      },
+      "meter_power_factor_r": {
+        "name": "Power Factor R"
+      },
+      "meter_power_factor_s": {
+        "name": "Power Factor S"
+      },
+      "meter_power_factor_t": {
+        "name": "Power Factor T"
+      },
+      "meter_power_factor_total": {
+        "name": "Power Factor Total"
+      },
+      "meter_frequency": {
+        "name": "Frequency"
+      },
+      "meter_total_reactive_power": {
+        "name": "Total Reactive Power"
+      },
+      "meter_total_apparent_power": {
+        "name": "Total Apparent Power"
+      },
       "battery_soc": {
         "name": "State of Charge"
       },

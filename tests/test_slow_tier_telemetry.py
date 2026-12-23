@@ -20,6 +20,10 @@ from __future__ import annotations
 import pytest
 
 from custom_components.goodwe_eha.const import (
+    AC_APPARENT_POWER_ADDRESS,
+    AC_REACTIVE_POWER_ADDRESS,
+    BATTERY1_VOLTAGE_ADDRESS,
+    BATTERY_ALLOW_WH_BLOCK_ADDRESS,
     BATTERY_BLOCK_ADDRESS,
     BATTERY_BLOCK_COUNT,
     BATTERY_CAPACITY_CONFIG_ADDRESS,
@@ -27,6 +31,7 @@ from custom_components.goodwe_eha.const import (
     BMS_BLOCK_ADDRESS,
     BMS_BLOCK_COUNT,
     BMS_SOH_ADDRESS,
+    BMS_TEMPERATURE_ADDRESS,
     DEFAULT_UNIT_ID,
     EMS_FALLBACK_MODE_ADDRESS,
     EMS_MODE_A_ADDRESS,
@@ -34,18 +39,27 @@ from custom_components.goodwe_eha.const import (
     EXPORT_LIMIT_ENABLE_B_ADDRESS,
     FAST_CHARGE_ENABLE_ADDRESS,
     INVERTER_POWER_ADDRESS,
+    ISO_VALUE_ADDRESS,
     LOAD_BLOCK_ADDRESS,
     LOAD_BLOCK_COUNT,
     MAX_CONSECUTIVE_FAILURES,
     MAX_GRID_CHARGE_POWER_ADDRESS,
+    MAX_PV_POWER_ADDRESS,
     METER_BLOCK_ADDRESS,
     METER_BLOCK_COUNT,
+    METER_CONNECT_STATUS_ADDRESS,
     METER_ENERGY_SELL_ADDRESS,
+    METER_FREQUENCY_ADDRESS,
+    METER_POWER_FACTOR_BLOCK_ADDRESS,
+    METER_TOTAL_APPARENT_ADDRESS,
+    METER_TOTAL_REACTIVE_ADDRESS,
     METER_VI_BLOCK_ADDRESS,
     METER_VI_BLOCK_COUNT,
+    MPPT_CURRENT_BLOCK_ADDRESS,
     PARALLEL_STRONG_CHARGE_ADDRESS,
     PER_PHASE_BLOCK_ADDRESS,
     PER_PHASE_BLOCK_COUNT,
+    PHASE_VAR_BLOCK_ADDRESS,
     PV1_VOLTAGE_ADDRESS,
     PV_BLOCK_ADDRESS,
     PV_BLOCK_COUNT,
@@ -53,36 +67,65 @@ from custom_components.goodwe_eha.const import (
     PV_ENERGY_BLOCK_COUNT,
     PV_POWER_ADDRESS,
     RATED_POWER_ADDRESS,
+    RSSI_ADDRESS,
     SLOW_SCAN_INTERVAL,
     TOU_MASTER_SWITCH_ADDRESS,
     TOU_SLOT_TABLE_ADDRESS,
     TOU_TABLE_READ_COUNT,
+    WARNING_CODE_ADDRESS,
     WORK_MODE_ADDRESS,
     WORK_MODE_SETTING_ADDRESS,
 )
 from custom_components.goodwe_eha.coordinator import (
+    DATA_KEY_AC_APPARENT_POWER,
+    DATA_KEY_AC_REACTIVE_POWER,
+    DATA_KEY_BATTERY1_VOLTAGE,
+    DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW,
+    DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW,
     DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
     DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW,
     DATA_KEY_BMS_POWER,
     DATA_KEY_BMS_RATED_CAPACITY_RAW,
     DATA_KEY_BMS_SOH,
+    DATA_KEY_BMS_TEMPERATURE_RAW,
+    DATA_KEY_HOUR_TOTAL,
+    DATA_KEY_INVERTER_APPARENT_POWER_R,
+    DATA_KEY_INVERTER_APPARENT_POWER_S,
+    DATA_KEY_INVERTER_APPARENT_POWER_T,
+    DATA_KEY_INVERTER_REACTIVE_POWER_R,
+    DATA_KEY_INVERTER_REACTIVE_POWER_S,
+    DATA_KEY_INVERTER_REACTIVE_POWER_T,
+    DATA_KEY_ISO_VALUE_RAW,
     DATA_KEY_LOAD_BACKUP_POWER,
     DATA_KEY_LOAD_TOTAL_RAW,
+    DATA_KEY_MAX_PV_POWER,
+    DATA_KEY_METER_CONNECT_STATUS,
     DATA_KEY_METER_CURRENT_R,
     DATA_KEY_METER_CURRENT_S,
     DATA_KEY_METER_CURRENT_T,
     DATA_KEY_METER_ENERGY_BUY,
     DATA_KEY_METER_ENERGY_SELL,
+    DATA_KEY_METER_FREQUENCY,
+    DATA_KEY_METER_POWER_FACTOR_R,
+    DATA_KEY_METER_POWER_FACTOR_S,
+    DATA_KEY_METER_POWER_FACTOR_T,
+    DATA_KEY_METER_POWER_FACTOR_TOTAL,
     DATA_KEY_METER_POWER_R,
     DATA_KEY_METER_POWER_S,
     DATA_KEY_METER_POWER_T,
     DATA_KEY_METER_POWER_TOTAL,
+    DATA_KEY_METER_TOTAL_APPARENT_POWER,
+    DATA_KEY_METER_TOTAL_REACTIVE_POWER,
     DATA_KEY_METER_VOLTAGE_R,
     DATA_KEY_METER_VOLTAGE_S,
     DATA_KEY_METER_VOLTAGE_T,
+    DATA_KEY_MPPT1_CURRENT,
     DATA_KEY_MPPT1_POWER,
+    DATA_KEY_MPPT2_CURRENT,
     DATA_KEY_MPPT2_POWER,
+    DATA_KEY_MPPT3_CURRENT,
     DATA_KEY_MPPT3_POWER,
+    DATA_KEY_MPPT4_CURRENT,
     DATA_KEY_MPPT4_POWER,
     DATA_KEY_PER_PHASE_CURRENT_R,
     DATA_KEY_PER_PHASE_CURRENT_S,
@@ -107,7 +150,10 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_PV_ENERGY_DAY,
     DATA_KEY_PV_ENERGY_TOTAL,
     DATA_KEY_RATED_POWER_RAW,
+    DATA_KEY_RSSI_RAW,
+    DATA_KEY_SAFETY_COUNTRY_RAW,
     DATA_KEY_SOC,
+    DATA_KEY_WARNING_CODE_RAW,
     DATA_KEY_WORK_MODE,
     GoodWeFastCoordinator,
     GoodWeSlowCoordinator,
@@ -116,7 +162,23 @@ from custom_components.goodwe_eha.coordinator import (
 EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, RATED_POWER_ADDRESS, 1),  # 35001 raw
     (DEFAULT_UNIT_ID, PV_BLOCK_ADDRESS, PV_BLOCK_COUNT),  # 35103 x16
-    (DEFAULT_UNIT_ID, PV_ENERGY_BLOCK_ADDRESS, PV_ENERGY_BLOCK_COUNT),  # 35191 x4 (ticket #34)
+    (DEFAULT_UNIT_ID, PV_ENERGY_BLOCK_ADDRESS, PV_ENERGY_BLOCK_COUNT),  # 35191 x8 (ticket #34, widened for #36 hour-total)
+    # Ticket #36 (T15): expanded read-only telemetry batches.
+    (DEFAULT_UNIT_ID, MAX_PV_POWER_ADDRESS, 2),  # 33006 x2
+    (DEFAULT_UNIT_ID, AC_REACTIVE_POWER_ADDRESS, 4),  # 35141 x4 (var + VA)
+    (DEFAULT_UNIT_ID, BATTERY1_VOLTAGE_ADDRESS, 1),  # 35180
+    (DEFAULT_UNIT_ID, WARNING_CODE_ADDRESS, 2),  # 35185 x2 (warning + safety country)
+    (DEFAULT_UNIT_ID, MPPT_CURRENT_BLOCK_ADDRESS, 4),  # 35345 x4
+    (DEFAULT_UNIT_ID, PHASE_VAR_BLOCK_ADDRESS, 12),  # 35353 x12 (var + VA R/S/T)
+    (DEFAULT_UNIT_ID, ISO_VALUE_ADDRESS, 1),  # 35365 RAW
+    (DEFAULT_UNIT_ID, BMS_TEMPERATURE_ADDRESS, 1),  # 35368 RAW
+    (DEFAULT_UNIT_ID, RSSI_ADDRESS, 1),  # 36001 RAW
+    (DEFAULT_UNIT_ID, METER_CONNECT_STATUS_ADDRESS, 1),  # 36003 enum
+    (DEFAULT_UNIT_ID, METER_POWER_FACTOR_BLOCK_ADDRESS, 4),  # 36010 x4
+    (DEFAULT_UNIT_ID, METER_FREQUENCY_ADDRESS, 1),  # 36014
+    (DEFAULT_UNIT_ID, METER_TOTAL_REACTIVE_ADDRESS, 2),  # 36033
+    (DEFAULT_UNIT_ID, METER_TOTAL_APPARENT_ADDRESS, 2),  # 36041
+    (DEFAULT_UNIT_ID, BATTERY_ALLOW_WH_BLOCK_ADDRESS, 4),  # 10476 x4 RAW
     (DEFAULT_UNIT_ID, PER_PHASE_BLOCK_ADDRESS, PER_PHASE_BLOCK_COUNT),  # 35121 x15
     (DEFAULT_UNIT_ID, LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT),  # 35169 x4 raw
     (DEFAULT_UNIT_ID, WORK_MODE_ADDRESS, 1),  # 35187 unchanged
@@ -232,6 +294,56 @@ class TestSlowTierDecodes:
             assert data[DATA_KEY_PV_ENERGY_DAY] == pytest.approx(41.0)
         finally:
             await coord.async_shutdown()
+
+    async def test_t15_expanded_telemetry_decoded(self, dongle, hass):
+        """Ticket #36: probe-verified seeds decode per the 2026-12-23 verdicts."""
+        coord = _seeded_slow(dongle, hass)
+        try:
+            await coord.async_config_entry_first_refresh()
+            data = coord.data
+            assert data[DATA_KEY_MAX_PV_POWER] == 20000
+            assert data[DATA_KEY_AC_REACTIVE_POWER] == -537
+            assert data[DATA_KEY_AC_APPARENT_POWER] == 2541
+            assert data[DATA_KEY_BATTERY1_VOLTAGE] == pytest.approx(382.3)
+            assert data[DATA_KEY_HOUR_TOTAL] == 1156
+            assert data[DATA_KEY_MPPT1_CURRENT] == pytest.approx(4.5)
+            assert data[DATA_KEY_MPPT2_CURRENT] == pytest.approx(4.6)
+            assert data[DATA_KEY_MPPT3_CURRENT] == pytest.approx(5.1)
+            assert data[DATA_KEY_MPPT4_CURRENT] == pytest.approx(0.0)
+            # single-phase install: S/T phase registers stay zero
+            assert data[DATA_KEY_INVERTER_REACTIVE_POWER_R] == -537
+            assert data[DATA_KEY_INVERTER_REACTIVE_POWER_S] == 0
+            assert data[DATA_KEY_INVERTER_REACTIVE_POWER_T] == 0
+            assert data[DATA_KEY_INVERTER_APPARENT_POWER_R] == 2570
+            assert data[DATA_KEY_INVERTER_APPARENT_POWER_S] == 0
+            assert data[DATA_KEY_INVERTER_APPARENT_POWER_T] == 0
+            assert data[DATA_KEY_METER_CONNECT_STATUS] == "not checked"
+            assert data[DATA_KEY_METER_POWER_FACTOR_R] == pytest.approx(0.083)
+            assert data[DATA_KEY_METER_POWER_FACTOR_S] == pytest.approx(1.0)
+            assert data[DATA_KEY_METER_POWER_FACTOR_T] == pytest.approx(1.0)
+            assert data[DATA_KEY_METER_POWER_FACTOR_TOTAL] == pytest.approx(0.083)
+            assert data[DATA_KEY_METER_FREQUENCY] == pytest.approx(50.01)
+            assert data[DATA_KEY_METER_TOTAL_REACTIVE_POWER] == -540
+            assert data[DATA_KEY_METER_TOTAL_APPARENT_POWER] == 733
+        finally:
+            await coord.async_shutdown()
+
+    async def test_t15_raw_only_registers_pass_through(self, dongle, hass):
+        """Ticket #36: raw-only registers surface their raw integers untouched."""
+        coord = _seeded_slow(dongle, hass)
+        try:
+            await coord.async_config_entry_first_refresh()
+            data = coord.data
+            assert data[DATA_KEY_WARNING_CODE_RAW] == 0
+            assert data[DATA_KEY_SAFETY_COUNTRY_RAW] == 9
+            assert data[DATA_KEY_ISO_VALUE_RAW] == 7140
+            assert data[DATA_KEY_BMS_TEMPERATURE_RAW] == 0
+            assert data[DATA_KEY_RSSI_RAW] == 0
+            assert data[DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW] == 270
+            assert data[DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW] == 25650
+        finally:
+            await coord.async_shutdown()
+
 
     async def test_u16_sentinel_stays_positive(self, dongle, hass):
         """0xFFFF on a U16 scaled register decodes as 6553.5, not -0.1."""
