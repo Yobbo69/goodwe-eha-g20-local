@@ -280,6 +280,31 @@ async def test_reconfigure_unchanged_conn_reuses_existing_client(
     assert entry.runtime_data.client is not original_client  # reloaded cleanly
 
 
+async def test_reconfigure_form_schema_serializes_for_ui(dongle, hass):
+    """The reconfigure form must survive HA's UI schema serialization.
+
+    Regression (v0.2.0 field test): the control field used
+    ``probatio.Boolean()`` — a bare predicate function that
+    ``probatio.to_field_list`` (called by
+    ``data_entry_flow._prepare_result_json`` for every form render)
+    cannot serialize, so the real UI died with "Config flow could not
+    be loaded: 500 Internal Server Error" while PHACC tests — which
+    never serialize the form — passed.
+    """
+    import probatio
+    from homeassistant.helpers import config_validation as cv
+
+    entry = await setup_entry(hass, dongle)
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    fields = probatio.to_field_list(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    control = [f for f in fields if f["name"] == CONF_ENABLE_CONTROL]
+    assert len(control) == 1
+    assert control[0]["type"] == "boolean"
+    assert control[0]["default"] is False
+
 
 async def test_reconfigure_new_host_updates_unique_id_title_and_data(dongle, hass):
     entry = await setup_entry(hass, dongle)

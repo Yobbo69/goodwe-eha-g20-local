@@ -20,6 +20,7 @@ from homeassistant.config_entries import (
     OptionsFlowWithReload,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import config_validation as cv
 
 from .const import (
     CONF_ENABLE_CONTROL,
@@ -182,9 +183,18 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
             # tears down the control surface (guarded write path + the
             # slot-table poll hook). The initial-setup form stays
             # connection-only: control is an explicit reconfigure decision.
-            fields[probatio.Optional(CONF_ENABLE_CONTROL, default=False)] = (
-                probatio.Boolean()
-            )
+            #
+            # cv.boolean, NOT probatio.Boolean(): the latter is a bare
+            # predicate function, and HA's form rendering serialises the
+            # data_schema through probatio.to_field_list (with
+            # cv.custom_serializer) — a bare function is not
+            # serialisable, so every reconfigure form render died with
+            # "Config flow could not be loaded: 500" while PHACC tests
+            # (which never serialise) passed. cv.boolean has the same
+            # (value) -> bool validation shape and serialises to
+            # {'type': 'boolean'}. Regression test:
+            # test_reconfigure_form_schema_serializes_for_ui.
+            fields[probatio.Optional(CONF_ENABLE_CONTROL, default=False)] = cv.boolean
         return probatio.Schema(fields)
 
 
