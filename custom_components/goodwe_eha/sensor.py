@@ -70,6 +70,7 @@ from homeassistant.const import (
     UnitOfFrequency,
     UnitOfPower,
     UnitOfReactivePower,
+    UnitOfTemperature,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -103,6 +104,14 @@ from .const import (
     EMS_MODE_B_ADDRESS,
     EMS_POWER_SET_A_ADDRESS,
     EMS_POWER_SET_B_ADDRESS,
+    ENERGY_CHARGE_DAY_ADDRESS,
+    ENERGY_CHARGE_TOTAL_ADDRESS,
+    ENERGY_DAY_BUY_ADDRESS,
+    ENERGY_DAY_SELL_ADDRESS,
+    ENERGY_DISCHARGE_DAY_ADDRESS,
+    ENERGY_DISCHARGE_TOTAL_ADDRESS,
+    ENERGY_LOAD_DAY_ADDRESS,
+    ENERGY_LOAD_TOTAL_ADDRESS,
     EXPORT_LIMIT_A_ADDRESS,
     EXPORT_LIMIT_B_ADDRESS,
     EXPORT_LIMIT_ENABLE_A_ADDRESS,
@@ -111,7 +120,10 @@ from .const import (
     FAST_CHARGE_STOP_SOC_ADDRESS,
     GRID_EXCHANGE_ADDRESS,
     HOUR_TOTAL_ADDRESS,
+    INVERTER_AIR_TEMPERATURE_ADDRESS,
+    INVERTER_HEATSINK_TEMPERATURE_ADDRESS,
     INVERTER_MODEL,
+    INVERTER_MODULE_TEMPERATURE_ADDRESS,
     INVERTER_POWER_ADDRESS,
     ISO_VALUE_ADDRESS,
     MAX_GRID_CHARGE_POWER_ADDRESS,
@@ -178,8 +190,12 @@ from .coordinator import (
     DATA_KEY_BATTERY1_VOLTAGE,
     DATA_KEY_BATTERY_CAPACITY_CONFIG_RAW,
     DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW,
+    DATA_KEY_BATTERY_CHARGE_ENERGY_DAY,
+    DATA_KEY_BATTERY_CHARGE_ENERGY_TOTAL,
     DATA_KEY_BATTERY_CURRENT,
     DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW,
+    DATA_KEY_BATTERY_DISCHARGE_ENERGY_DAY,
+    DATA_KEY_BATTERY_DISCHARGE_ENERGY_TOTAL,
     DATA_KEY_BATTERY_MIN_SOC_CONFIG,
     DATA_KEY_BATTERY_MODE,
     DATA_KEY_BATTERY_POWER,
@@ -194,6 +210,8 @@ from .coordinator import (
     DATA_KEY_EMS_MODE_B,
     DATA_KEY_EMS_POWER_SET_A,
     DATA_KEY_EMS_POWER_SET_B,
+    DATA_KEY_ENERGY_DAY_BUY,
+    DATA_KEY_ENERGY_DAY_SELL,
     DATA_KEY_EXPORT_LIMIT_A,
     DATA_KEY_EXPORT_LIMIT_B,
     DATA_KEY_EXPORT_LIMIT_ENABLE_A,
@@ -202,15 +220,20 @@ from .coordinator import (
     DATA_KEY_FAST_CHARGE_STOP_SOC,
     DATA_KEY_GRID_EXCHANGE,
     DATA_KEY_HOUR_TOTAL,
+    DATA_KEY_INVERTER_AIR_TEMPERATURE,
     DATA_KEY_INVERTER_APPARENT_POWER_R,
     DATA_KEY_INVERTER_APPARENT_POWER_S,
     DATA_KEY_INVERTER_APPARENT_POWER_T,
+    DATA_KEY_INVERTER_HEATSINK_TEMPERATURE,
+    DATA_KEY_INVERTER_MODULE_TEMPERATURE,
     DATA_KEY_INVERTER_POWER,
     DATA_KEY_INVERTER_REACTIVE_POWER_R,
     DATA_KEY_INVERTER_REACTIVE_POWER_S,
     DATA_KEY_INVERTER_REACTIVE_POWER_T,
     DATA_KEY_ISO_VALUE_RAW,
     DATA_KEY_LOAD_BACKUP_POWER,
+    DATA_KEY_LOAD_ENERGY_DAY,
+    DATA_KEY_LOAD_ENERGY_TOTAL,
     DATA_KEY_LOAD_TOTAL_RAW,
     DATA_KEY_MAX_GRID_CHARGE_POWER_RAW,
     DATA_KEY_MAX_PV_POWER,
@@ -618,6 +641,80 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
             "not yet field-observed (probe 2026-12-23)."
         ),
     ),
+    # Ticket #39 (T16): load energy counters (35203 total / 35205 day,
+    # official map rows 77/78; x0.1 kWh; field probe 2026-12-23). The
+    # map excludes backup load from both.
+    GoodWeSensorEntityDescription(
+        key="load_energy_total",
+        translation_key="inverter_load_energy_total",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_LOAD_ENERGY_TOTAL,
+        register=ENERGY_LOAD_TOTAL_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        note="House load since installation; excludes backup load per the official map.",
+    ),
+    GoodWeSensorEntityDescription(
+        key="load_energy_day",
+        translation_key="inverter_load_energy_day",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_LOAD_ENERGY_DAY,
+        register=ENERGY_LOAD_DAY_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        note=(
+            "Daily counter, excludes backup load: midnight reset per "
+            "the official map; not yet field-observed (probe 2026-12-23)."
+        ),
+    ),
+    # Ticket #40 (T17): inverter temperatures (35174..35176, official
+    # map rows 55-57; S16 signed x0.1 C; field probe 2026-12-23).
+    # 35227 "Heatsink Temperature 2" dropped — illegal data address.
+    GoodWeSensorEntityDescription(
+        key="air_temperature",
+        translation_key="inverter_air_temperature",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_INVERTER_AIR_TEMPERATURE,
+        register=INVERTER_AIR_TEMPERATURE_ADDRESS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        note="Inverter internal air temperature (signed S16 x0.1 C).",
+    ),
+    GoodWeSensorEntityDescription(
+        key="module_temperature",
+        translation_key="inverter_module_temperature",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_INVERTER_MODULE_TEMPERATURE,
+        register=INVERTER_MODULE_TEMPERATURE_ADDRESS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        note="Inverter power-module temperature (signed S16 x0.1 C).",
+    ),
+    GoodWeSensorEntityDescription(
+        key="heatsink_temperature",
+        translation_key="inverter_heatsink_temperature",
+        tier="slow",
+        role="inverter",
+        data_key=DATA_KEY_INVERTER_HEATSINK_TEMPERATURE,
+        register=INVERTER_HEATSINK_TEMPERATURE_ADDRESS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        note="Inverter heat-sink temperature (signed S16 x0.1 C).",
+    ),
     # --- Ticket #36 (T15): expanded read-only telemetry ----------------
     # Field-probed 2026-12-23 (read-only, unit 247). Decoded where the
     # probe cross-checked the scale; _raw_desc where it did not.
@@ -791,6 +888,67 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW,
         BATTERY_ALLOW_WH_BLOCK_ADDRESS + 2,
         "Raw-only: discharge-allowable headroom (observed 25650 raw); x0.1 kWh vs Wh scales contradict - pending verification.",
+    ),
+    # Ticket #39 (T16): battery energy counters (official map rows 79-82;
+    # totals U32, day counters U16, all x0.1 kWh; inverter-measured,
+    # "Not from BMS"; field probe 2026-12-23).
+    GoodWeSensorEntityDescription(
+        key="charge_energy_total",
+        translation_key="battery_charge_energy_total",
+        tier="slow",
+        role="battery",
+        data_key=DATA_KEY_BATTERY_CHARGE_ENERGY_TOTAL,
+        register=ENERGY_CHARGE_TOTAL_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        note="Energy into the battery since installation (inverter-measured).",
+    ),
+    GoodWeSensorEntityDescription(
+        key="charge_energy_day",
+        translation_key="battery_charge_energy_day",
+        tier="slow",
+        role="battery",
+        data_key=DATA_KEY_BATTERY_CHARGE_ENERGY_DAY,
+        register=ENERGY_CHARGE_DAY_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        note=(
+            "Daily counter: midnight reset per the official map; "
+            "not yet field-observed (probe 2026-12-23)."
+        ),
+    ),
+    GoodWeSensorEntityDescription(
+        key="discharge_energy_total",
+        translation_key="battery_discharge_energy_total",
+        tier="slow",
+        role="battery",
+        data_key=DATA_KEY_BATTERY_DISCHARGE_ENERGY_TOTAL,
+        register=ENERGY_DISCHARGE_TOTAL_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        note="Energy out of the battery since installation (inverter-measured).",
+    ),
+    GoodWeSensorEntityDescription(
+        key="discharge_energy_day",
+        translation_key="battery_discharge_energy_day",
+        tier="slow",
+        role="battery",
+        data_key=DATA_KEY_BATTERY_DISCHARGE_ENERGY_DAY,
+        register=ENERGY_DISCHARGE_DAY_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        note=(
+            "Daily counter: midnight reset per the official map; "
+            "not yet field-observed (probe 2026-12-23)."
+        ),
     ),
     GoodWeSensorEntityDescription(
         key="connect_status",
@@ -1202,6 +1360,42 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=1,
         note="Anomaly: observed 0.0 and not accumulating on 2026-12-21; unit unconfirmed, state_class withheld until verified.",
+    ),
+    # Ticket #39 (T16): grid day counters (official map rows 74/75;
+    # U16 x0.1 kWh; integer registers — the float32 totals 36015/36017
+    # are dead on this firmware per the #33 re-probe). Field probe
+    # 2026-12-23.
+    GoodWeSensorEntityDescription(
+        key="energy_day_sell",
+        translation_key="meter_energy_day_sell",
+        tier="slow",
+        role="meter",
+        data_key=DATA_KEY_ENERGY_DAY_SELL,
+        register=ENERGY_DAY_SELL_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        note=(
+            "Grid export today: midnight reset per the official map; "
+            "not yet field-observed (probe 2026-12-23)."
+        ),
+    ),
+    GoodWeSensorEntityDescription(
+        key="energy_day_buy",
+        translation_key="meter_energy_day_buy",
+        tier="slow",
+        role="meter",
+        data_key=DATA_KEY_ENERGY_DAY_BUY,
+        register=ENERGY_DAY_BUY_ADDRESS,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        note=(
+            "Grid import today: midnight reset per the official map; "
+            "not yet field-observed (probe 2026-12-23)."
+        ),
     ),
     *_meter_power_descriptions(),
     *_meter_vi_descriptions(),

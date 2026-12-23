@@ -108,6 +108,24 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     10477: 270,  # battery charge allowance RAW 270, low word
     10478: 0x0000,  # battery discharge allowance RAW 25650, high word
     10479: 25650,  # battery discharge allowance RAW 25650, low word
+    # --- Ticket #39 (T16): energy-counter family, field probe 2026-12-23 ---
+    35199: 256,  # energy day-sell 25.6 kWh (U16 x0.1)
+    35200: 0,  # undocumented gap in the 35199 x13 batch (read, never decoded)
+    35201: 727,  # undocumented gap in the 35199 x13 batch (read, never decoded)
+    35202: 38,  # energy day-buy 3.8 kWh
+    35203: 0x0000,  # load total 1379.4 kWh, high word (U32 x0.1)
+    35204: 13794,  # load total 1379.4 kWh, low word (0x35E2)
+    35205: 267,  # load day 26.7 kWh
+    35206: 0x0000,  # charge total 898.9 kWh, high word
+    35207: 8989,  # charge total 898.9 kWh, low word (0x231D)
+    35208: 266,  # charge day 26.6 kWh
+    35209: 0x0000,  # discharge total 872.7 kWh, high word
+    35210: 8727,  # discharge total 872.7 kWh, low word (0x2217)
+    35211: 67,  # discharge day 6.7 kWh
+    # --- Ticket #40 (T17): inverter temperatures, field probe 2026-12-23 ---
+    35174: 336,  # air temperature 33.6 C (S16 x0.1)
+    35175: 509,  # module temperature 50.9 C
+    35176: 423,  # heatsink temperature 42.3 C
     35137: 0x0000,  # inverter power 1496 W, high word (int32)
     35138: 0x05D8,  # inverter power 1496 W, low word
     35139: 0x0000,  # grid exchange +33 W, high word (int32; sign pending)

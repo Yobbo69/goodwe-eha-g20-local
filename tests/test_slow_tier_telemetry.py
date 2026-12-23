@@ -35,10 +35,15 @@ from custom_components.goodwe_eha.const import (
     DEFAULT_UNIT_ID,
     EMS_FALLBACK_MODE_ADDRESS,
     EMS_MODE_A_ADDRESS,
+    ENERGY_COUNTER_BLOCK_ADDRESS,
+    ENERGY_COUNTER_BLOCK_COUNT,
     EXPORT_LIMIT_ENABLE_A_ADDRESS,
     EXPORT_LIMIT_ENABLE_B_ADDRESS,
     FAST_CHARGE_ENABLE_ADDRESS,
+    INVERTER_AIR_TEMPERATURE_ADDRESS,
     INVERTER_POWER_ADDRESS,
+    INVERTER_TEMP_BLOCK_ADDRESS,
+    INVERTER_TEMP_BLOCK_COUNT,
     ISO_VALUE_ADDRESS,
     LOAD_BLOCK_ADDRESS,
     LOAD_BLOCK_COUNT,
@@ -81,22 +86,33 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_AC_REACTIVE_POWER,
     DATA_KEY_BATTERY1_VOLTAGE,
     DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW,
+    DATA_KEY_BATTERY_CHARGE_ENERGY_DAY,
+    DATA_KEY_BATTERY_CHARGE_ENERGY_TOTAL,
     DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW,
+    DATA_KEY_BATTERY_DISCHARGE_ENERGY_DAY,
+    DATA_KEY_BATTERY_DISCHARGE_ENERGY_TOTAL,
     DATA_KEY_BMS_MAX_CHARGE_CURRENT_RAW,
     DATA_KEY_BMS_MAX_DISCHARGE_CURRENT_RAW,
     DATA_KEY_BMS_POWER,
     DATA_KEY_BMS_RATED_CAPACITY_RAW,
     DATA_KEY_BMS_SOH,
     DATA_KEY_BMS_TEMPERATURE_RAW,
+    DATA_KEY_ENERGY_DAY_BUY,
+    DATA_KEY_ENERGY_DAY_SELL,
     DATA_KEY_HOUR_TOTAL,
+    DATA_KEY_INVERTER_AIR_TEMPERATURE,
     DATA_KEY_INVERTER_APPARENT_POWER_R,
     DATA_KEY_INVERTER_APPARENT_POWER_S,
     DATA_KEY_INVERTER_APPARENT_POWER_T,
+    DATA_KEY_INVERTER_HEATSINK_TEMPERATURE,
+    DATA_KEY_INVERTER_MODULE_TEMPERATURE,
     DATA_KEY_INVERTER_REACTIVE_POWER_R,
     DATA_KEY_INVERTER_REACTIVE_POWER_S,
     DATA_KEY_INVERTER_REACTIVE_POWER_T,
     DATA_KEY_ISO_VALUE_RAW,
     DATA_KEY_LOAD_BACKUP_POWER,
+    DATA_KEY_LOAD_ENERGY_DAY,
+    DATA_KEY_LOAD_ENERGY_TOTAL,
     DATA_KEY_LOAD_TOTAL_RAW,
     DATA_KEY_MAX_PV_POWER,
     DATA_KEY_METER_CONNECT_STATUS,
@@ -179,6 +195,9 @@ EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, METER_TOTAL_REACTIVE_ADDRESS, 2),  # 36033
     (DEFAULT_UNIT_ID, METER_TOTAL_APPARENT_ADDRESS, 2),  # 36041
     (DEFAULT_UNIT_ID, BATTERY_ALLOW_WH_BLOCK_ADDRESS, 4),  # 10476 x4 RAW
+    # Ticket #39 (T16) energy-counter family + Ticket #40 (T17) temps.
+    (DEFAULT_UNIT_ID, ENERGY_COUNTER_BLOCK_ADDRESS, ENERGY_COUNTER_BLOCK_COUNT),  # 35199 x13
+    (DEFAULT_UNIT_ID, INVERTER_TEMP_BLOCK_ADDRESS, INVERTER_TEMP_BLOCK_COUNT),  # 35174 x3
     (DEFAULT_UNIT_ID, PER_PHASE_BLOCK_ADDRESS, PER_PHASE_BLOCK_COUNT),  # 35121 x15
     (DEFAULT_UNIT_ID, LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT),  # 35169 x4 raw
     (DEFAULT_UNIT_ID, WORK_MODE_ADDRESS, 1),  # 35187 unchanged
@@ -341,6 +360,45 @@ class TestSlowTierDecodes:
             assert data[DATA_KEY_RSSI_RAW] == 0
             assert data[DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW] == 270
             assert data[DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW] == 25650
+        finally:
+            await coord.async_shutdown()
+
+    async def test_t16_energy_counters_decoded(self, dongle, hass):
+        """Ticket #39: probe-verified seeds decode per the 2026-12-23 verdicts."""
+        coord = _seeded_slow(dongle, hass)
+        try:
+            await coord.async_config_entry_first_refresh()
+            data = coord.data
+            assert data[DATA_KEY_ENERGY_DAY_SELL] == pytest.approx(25.6)
+            assert data[DATA_KEY_ENERGY_DAY_BUY] == pytest.approx(3.8)
+            assert data[DATA_KEY_LOAD_ENERGY_TOTAL] == pytest.approx(1379.4)
+            assert data[DATA_KEY_LOAD_ENERGY_DAY] == pytest.approx(26.7)
+            assert data[DATA_KEY_BATTERY_CHARGE_ENERGY_TOTAL] == pytest.approx(898.9)
+            assert data[DATA_KEY_BATTERY_CHARGE_ENERGY_DAY] == pytest.approx(26.6)
+            assert data[DATA_KEY_BATTERY_DISCHARGE_ENERGY_TOTAL] == pytest.approx(872.7)
+            assert data[DATA_KEY_BATTERY_DISCHARGE_ENERGY_DAY] == pytest.approx(6.7)
+        finally:
+            await coord.async_shutdown()
+
+    async def test_t17_temperatures_decode_signed(self, dongle, hass):
+        """Ticket #40: S16 temps decode signed x0.1 C from the probe seeds."""
+        coord = _seeded_slow(dongle, hass)
+        try:
+            await coord.async_config_entry_first_refresh()
+            data = coord.data
+            assert data[DATA_KEY_INVERTER_AIR_TEMPERATURE] == pytest.approx(33.6)
+            assert data[DATA_KEY_INVERTER_MODULE_TEMPERATURE] == pytest.approx(50.9)
+            assert data[DATA_KEY_INVERTER_HEATSINK_TEMPERATURE] == pytest.approx(42.3)
+        finally:
+            await coord.async_shutdown()
+
+    async def test_t17_negative_temperature_survives(self, dongle, hass):
+        """Winter check: 0xFF06 (-250 raw) decodes to -25.0 C, not 6552.6."""
+        dongle.slave.registers[INVERTER_AIR_TEMPERATURE_ADDRESS] = 0xFF06
+        coord = _seeded_slow(dongle, hass)
+        try:
+            await coord.async_config_entry_first_refresh()
+            assert coord.data[DATA_KEY_INVERTER_AIR_TEMPERATURE] == pytest.approx(-25.0)
         finally:
             await coord.async_shutdown()
 

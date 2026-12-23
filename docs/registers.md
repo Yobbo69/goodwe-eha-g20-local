@@ -28,7 +28,7 @@ Three FC03 batches per cycle: `35181 ×4`, `35137 ×4`, `35301 ×2`.
 
 ## Slow Tier (`goodwe_eha_slow`, default `10 s`)
 
-Thirty-eight FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35191 ×8`, `33006 ×2`, `35141 ×4`, `35180 ×1`, `35185 ×2`, `35345 ×4`, `35353 ×12`, `35365 ×1`, `35368 ×1`, `36001 ×1`, `36003 ×1`, `36010 ×4`, `36014 ×1`, `36033 ×2`, `36041 ×2`, `10476 ×4`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`.
+Forty FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35191 ×8`, `33006 ×2`, `35141 ×4`, `35180 ×1`, `35185 ×2`, `35345 ×4`, `35353 ×12`, `35365 ×1`, `35368 ×1`, `36001 ×1`, `36003 ×1`, `36010 ×4`, `36014 ×1`, `36033 ×2`, `36041 ×2`, `10476 ×4`, `35199 ×13`, `35174 ×3`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`.
 
 ### Inverter — Status & Rated Power
 
@@ -103,6 +103,43 @@ Deferred: `35328` extended warning bits (not probed this session).
 | `36014` | 1 | `U16 ×0.01 Hz` | `sensor.meter_frequency` | Grid frequency at the meter. Observed `5001` → `50.01 Hz`. |
 | `36033` | 2 | `S32 var` | `sensor.meter_total_reactive_power` | Total meter reactive power. Observed `-540 var`. |
 | `36041` | 2 | `S32 VA` | `sensor.meter_total_apparent_power` | Total meter apparent power. Observed `733 VA`. |
+
+### Energy-Counter Family (`35199..35211`, ticket #39)
+
+Official map V1.2 rows 74–82 — **absent from the voltrus community transcription**
+(same blind spot as the PV-energy rows); one `35199 ×13` slow-tier batch covers
+the whole family. Day counters are U16, totals U32 (high word first), all
+`×0.1 kWh`; day counters are inverter-measured ("Not from BMS" per the map).
+Field-probed read-only 2026-12-23, unit 247.
+
+| Address | Regs | Official type / scale | Entity ID | Observations & notes |
+|---:|---:|---|---|---|
+| `35199` | 1 | `U16 ×0.1 kWh` | `sensor.meter_energy_day_sell` | Grid export today. Observed `256` → `25.6 kWh`. Midnight reset per official spec — not yet field-observed. |
+| `35200..35201` | — | undocumented | — | Gaps inside the batch — read but **never decoded or exposed** (`35195..35196` precedent). Observed `0` / `727`. |
+| `35202` | 1 | `U16 ×0.1 kWh` | `sensor.meter_energy_day_buy` | Grid import today. Observed `38` → `3.8 kWh`. Same midnight-reset caveat. |
+| `35203` | 2 | `U32 ×0.1 kWh` | `sensor.inverter_load_energy_total` | House load since installation, **excludes backup load**. Observed `0/13794` → `1379.4 kWh`. |
+| `35205` | 1 | `U16 ×0.1 kWh` | `sensor.inverter_load_energy_day` | Load today, excludes backup load. Observed `267` → `26.7 kWh` — cross-check ✓ (~1.4 kW house load × ~19 h). |
+| `35206` | 2 | `U32 ×0.1 kWh` | `sensor.battery_charge_energy_total` | Energy into the battery since installation. Observed `0/8989` → `898.9 kWh`. |
+| `35208` | 1 | `U16 ×0.1 kWh` | `sensor.battery_charge_energy_day` | Charge today. Observed `266` → `26.6 kWh`, consistent with SOC 95% solar top-up. |
+| `35209` | 2 | `U32 ×0.1 kWh` | `sensor.battery_discharge_energy_total` | Energy out of the battery since installation. Observed `0/8727` → `872.7 kWh`; round-trip 872.7/898.9 ≈ 97% ✓ plausible LiFePO4. |
+| `35211` | 1 | `U16 ×0.1 kWh` | `sensor.battery_discharge_energy_day` | **Discharge today — the owner's original ask.** Observed `67` → `6.7 kWh`, consistent with SOC 95% (minimal discharge). |
+
+Integer registers are the live grid evidence: the float32 totals `36015/36017`
+are dead on this firmware (re-probe 2026-12-23 still `0.00` while day-sell read
+`25.6 kWh` — see ticket #33).
+
+### Inverter — Temperatures (`35174..35176`, ticket #40)
+
+Official map V1.2 rows 55–57; one `35174 ×3` slow-tier batch. S16 **signed**
+`×0.1 °C` — winter negatives must survive (unit-tested). Field-probed
+read-only 2026-12-23.
+
+| Address | Regs | Official type / scale | Entity ID | Observations & notes |
+|---:|---:|---|---|---|
+| `35174` | 1 | `S16 ×0.1 °C` | `sensor.inverter_air_temperature` | Inverter internal air temperature. Observed `336` → `33.6 °C`. |
+| `35175` | 1 | `S16 ×0.1 °C` | `sensor.inverter_module_temperature` | Power-module temperature. Observed `509` → `50.9 °C`. |
+| `35176` | 1 | `S16 ×0.1 °C` | `sensor.inverter_heatsink_temperature` | Heat-sink temperature. Observed `423` → `42.3 °C`. |
+| `35227` | — | `S16 ×0.1 °C` (map row 95) | — | **NOT EXPOSED — dropped per kill criterion:** FC03 exception code 2 (illegal data address) on this firmware. Never guess an address that does not answer. |
 
 ### Inverter — Per-Phase V/I/Frequency/Power (`35121..35135`)
 
