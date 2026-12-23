@@ -39,6 +39,19 @@ WORK_MODE_ENTITY_ID = "sensor.inverter_work_mode"
 GRID_EXCHANGE_ENTITY_ID = "sensor.meter_grid_exchange"
 
 ALL_ENTITY_IDS = [
+    # Ticket #39 (T16) energy-counter family + Ticket #40 (T17) temps
+    # (probe 2026-12-23)
+    "sensor.inverter_load_energy_total",
+    "sensor.inverter_load_energy_day",
+    "sensor.inverter_air_temperature",
+    "sensor.inverter_module_temperature",
+    "sensor.inverter_heatsink_temperature",
+    "sensor.battery_charge_energy_total",
+    "sensor.battery_charge_energy_day",
+    "sensor.battery_discharge_energy_total",
+    "sensor.battery_discharge_energy_day",
+    "sensor.meter_energy_day_sell",
+    "sensor.meter_energy_day_buy",
     # Ticket #36 (T15): expanded read-only telemetry (probe 2026-12-23)
     "sensor.inverter_max_pv_power",
     "sensor.inverter_ac_reactive_power",

@@ -129,6 +129,22 @@ from .const import (
     BATTERY1_VOLTAGE_ADDRESS,
     BATTERY_ALLOW_WH_BLOCK_ADDRESS,
     BMS_TEMPERATURE_ADDRESS,
+    # Ticket #39 (T16) energy-counter family + Ticket #40 (T17) temps
+    ENERGY_CHARGE_DAY_ADDRESS,
+    ENERGY_CHARGE_TOTAL_ADDRESS,
+    ENERGY_COUNTER_BLOCK_ADDRESS,
+    ENERGY_COUNTER_BLOCK_COUNT,
+    ENERGY_DAY_BUY_ADDRESS,
+    ENERGY_DAY_SELL_ADDRESS,
+    ENERGY_DISCHARGE_DAY_ADDRESS,
+    ENERGY_DISCHARGE_TOTAL_ADDRESS,
+    ENERGY_LOAD_DAY_ADDRESS,
+    ENERGY_LOAD_TOTAL_ADDRESS,
+    INVERTER_AIR_TEMPERATURE_ADDRESS,
+    INVERTER_HEATSINK_TEMPERATURE_ADDRESS,
+    INVERTER_MODULE_TEMPERATURE_ADDRESS,
+    INVERTER_TEMP_BLOCK_ADDRESS,
+    INVERTER_TEMP_BLOCK_COUNT,
     HOUR_TOTAL_ADDRESS,
     ISO_VALUE_ADDRESS,
     MAX_PV_POWER_ADDRESS,
@@ -170,7 +186,9 @@ from .const import (
     T_PHASE_POWER_ADDRESS,
     T_PHASE_VOLTAGE_ADDRESS,
     PV_ENERGY_SCALE,
+    ENERGY_COUNTER_SCALE,
     POWER_FACTOR_SCALE,
+    TEMPERATURE_SCALE,
     VOLTAGE_SCALE,
     WORK_MODES,
     WORK_MODE_ADDRESS,
@@ -243,6 +261,19 @@ DATA_KEY_METER_TOTAL_REACTIVE_POWER = "meter_total_reactive_power"
 DATA_KEY_METER_TOTAL_APPARENT_POWER = "meter_total_apparent_power"
 DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW = "battery_charge_allowance_raw"
 DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW = "battery_discharge_allowance_raw"
+# Ticket #39 (T16): energy-counter family 35199..35211 (x0.1 kWh)
+DATA_KEY_ENERGY_DAY_SELL = "energy_day_sell"
+DATA_KEY_ENERGY_DAY_BUY = "energy_day_buy"
+DATA_KEY_LOAD_ENERGY_TOTAL = "load_energy_total"
+DATA_KEY_LOAD_ENERGY_DAY = "load_energy_day"
+DATA_KEY_BATTERY_CHARGE_ENERGY_TOTAL = "battery_charge_energy_total"
+DATA_KEY_BATTERY_CHARGE_ENERGY_DAY = "battery_charge_energy_day"
+DATA_KEY_BATTERY_DISCHARGE_ENERGY_TOTAL = "battery_discharge_energy_total"
+DATA_KEY_BATTERY_DISCHARGE_ENERGY_DAY = "battery_discharge_energy_day"
+# Ticket #40 (T17): inverter temperatures (S16 x0.1 C, 35174..35176)
+DATA_KEY_INVERTER_AIR_TEMPERATURE = "inverter_air_temperature"
+DATA_KEY_INVERTER_MODULE_TEMPERATURE = "inverter_module_temperature"
+DATA_KEY_INVERTER_HEATSINK_TEMPERATURE = "inverter_heatsink_temperature"
 DATA_KEY_INVERTER_POWER = "inverter_power"
 DATA_KEY_GRID_EXCHANGE = "grid_exchange"
 DATA_KEY_SOC = "soc"
@@ -623,6 +654,15 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         batt_allow = await self._client.read_holding_registers(
             BATTERY_ALLOW_WH_BLOCK_ADDRESS, 4
         )
+        # Ticket #39 (T16) + Ticket #40 (T17): energy-counter family
+        # 35199..35211 and inverter temps 35174..35176 — both field-
+        # probed 2026-12-23 (read-only, unit 247).
+        energy_counters = await self._client.read_holding_registers(
+            ENERGY_COUNTER_BLOCK_ADDRESS, ENERGY_COUNTER_BLOCK_COUNT
+        )
+        temps = await self._client.read_holding_registers(
+            INVERTER_TEMP_BLOCK_ADDRESS, INVERTER_TEMP_BLOCK_COUNT
+        )
         phase = await self._client.read_holding_registers(
             PER_PHASE_BLOCK_ADDRESS, PER_PHASE_BLOCK_COUNT
         )
@@ -826,6 +866,58 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             ),
         }
 
+        # Ticket #39 (T16): energy-counter family 35199..35211. Offsets
+        # derive from the block address; gaps 35200/35201 are read but
+        # never decoded (undocumented — 35195/35196 precedent). Day
+        # counters U16, totals U32 high-word-first, all x0.1 kWh.
+        def ec_at(addr: int, width: int = 1) -> list[int]:
+            e_off = off(addr, ENERGY_COUNTER_BLOCK_ADDRESS)
+            return energy_counters[e_off : e_off + width]
+
+        energy_counter_data = {
+            DATA_KEY_ENERGY_DAY_SELL: uint16_scaled(
+                ec_at(ENERGY_DAY_SELL_ADDRESS), ENERGY_COUNTER_SCALE
+            ),
+            DATA_KEY_ENERGY_DAY_BUY: uint16_scaled(
+                ec_at(ENERGY_DAY_BUY_ADDRESS), ENERGY_COUNTER_SCALE
+            ),
+            DATA_KEY_LOAD_ENERGY_TOTAL: uint32_scaled(
+                ec_at(ENERGY_LOAD_TOTAL_ADDRESS, 2), ENERGY_COUNTER_SCALE
+            ),
+            DATA_KEY_LOAD_ENERGY_DAY: uint16_scaled(
+                ec_at(ENERGY_LOAD_DAY_ADDRESS), ENERGY_COUNTER_SCALE
+            ),
+            DATA_KEY_BATTERY_CHARGE_ENERGY_TOTAL: uint32_scaled(
+                ec_at(ENERGY_CHARGE_TOTAL_ADDRESS, 2), ENERGY_COUNTER_SCALE
+            ),
+            DATA_KEY_BATTERY_CHARGE_ENERGY_DAY: uint16_scaled(
+                ec_at(ENERGY_CHARGE_DAY_ADDRESS), ENERGY_COUNTER_SCALE
+            ),
+            DATA_KEY_BATTERY_DISCHARGE_ENERGY_TOTAL: uint32_scaled(
+                ec_at(ENERGY_DISCHARGE_TOTAL_ADDRESS, 2), ENERGY_COUNTER_SCALE
+            ),
+            DATA_KEY_BATTERY_DISCHARGE_ENERGY_DAY: uint16_scaled(
+                ec_at(ENERGY_DISCHARGE_DAY_ADDRESS), ENERGY_COUNTER_SCALE
+            ),
+        }
+
+        # Ticket #40 (T17): inverter temperatures — S16 signed x0.1 C.
+        def temp_at(addr: int) -> list[int]:
+            t_off = off(addr, INVERTER_TEMP_BLOCK_ADDRESS)
+            return temps[t_off : t_off + 1]
+
+        temperature_data = {
+            DATA_KEY_INVERTER_AIR_TEMPERATURE: int16_scaled(
+                temp_at(INVERTER_AIR_TEMPERATURE_ADDRESS), TEMPERATURE_SCALE
+            ),
+            DATA_KEY_INVERTER_MODULE_TEMPERATURE: int16_scaled(
+                temp_at(INVERTER_MODULE_TEMPERATURE_ADDRESS), TEMPERATURE_SCALE
+            ),
+            DATA_KEY_INVERTER_HEATSINK_TEMPERATURE: int16_scaled(
+                temp_at(INVERTER_HEATSINK_TEMPERATURE_ADDRESS), TEMPERATURE_SCALE
+            ),
+        }
+
         # Per-phase block 35121..35135: V/I U16 x0.1, freq U16 x0.01,
         # power int32 W. Single-phase install: S/T read 0 and stay 0.
         phase_data = {}
@@ -952,6 +1044,8 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             **pv_data,
             **pv_energy_data,
             **expanded_data,
+            **energy_counter_data,
+            **temperature_data,
             **phase_data,
             # PROMOTED 2026-12-22: x1 W confirmed by two-state field
             # evidence (tracks house load in discharge and charge states).

@@ -474,6 +474,39 @@
       },
       "inverter_diag_60190": {
         "name": "Diagnostic 60190 (Undocumented)"
+      },
+      "inverter_load_energy_total": {
+        "name": "Load Energy Total"
+      },
+      "inverter_load_energy_day": {
+        "name": "Load Energy Day"
+      },
+      "inverter_air_temperature": {
+        "name": "Air Temperature"
+      },
+      "inverter_module_temperature": {
+        "name": "Module Temperature"
+      },
+      "inverter_heatsink_temperature": {
+        "name": "Heatsink Temperature"
+      },
+      "battery_charge_energy_total": {
+        "name": "Charge Energy Total"
+      },
+      "battery_charge_energy_day": {
+        "name": "Charge Energy Day"
+      },
+      "battery_discharge_energy_total": {
+        "name": "Discharge Energy Total"
+      },
+      "battery_discharge_energy_day": {
+        "name": "Discharge Energy Day"
+      },
+      "meter_energy_day_sell": {
+        "name": "Energy Day Sell"
+      },
+      "meter_energy_day_buy": {
+        "name": "Energy Day Buy"
       }
     },
     "switch": {

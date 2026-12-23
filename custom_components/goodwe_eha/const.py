@@ -89,6 +89,32 @@ METER_TOTAL_REACTIVE_ADDRESS = 36033  # S32 var (observed -540)
 METER_TOTAL_APPARENT_ADDRESS = 36041  # S32 VA (observed 733)
 BATTERY_ALLOW_WH_BLOCK_ADDRESS = 10476  # U32 pair x2 — RAW-ONLY (scales contradict)
 
+# --- Ticket #39 (T16): energy-counter family 35199..35211 ----------------
+# Official map V1.2 rows 74-82; field probe 2026-12-23 (read-only, unit
+# 247). Day counters U16, totals U32 (high word first), all x0.1 kWh;
+# day counters are inverter-measured ("Not from BMS" per the map).
+ENERGY_COUNTER_BLOCK_ADDRESS = 35199
+ENERGY_COUNTER_BLOCK_COUNT = 13  # 35199..35211; gaps 35200/35201 read, never decoded
+ENERGY_DAY_SELL_ADDRESS = 35199  # U16 x0.1 kWh (observed 256 -> 25.6)
+ENERGY_DAY_BUY_ADDRESS = 35202  # U16 x0.1 kWh (observed 38 -> 3.8)
+ENERGY_LOAD_TOTAL_ADDRESS = 35203  # U32 x0.1 kWh (observed 0/13794 -> 1379.4)
+ENERGY_LOAD_DAY_ADDRESS = 35205  # U16 x0.1 kWh (observed 267 -> 26.7)
+ENERGY_CHARGE_TOTAL_ADDRESS = 35206  # U32 x0.1 kWh (observed 0/8989 -> 898.9)
+ENERGY_CHARGE_DAY_ADDRESS = 35208  # U16 x0.1 kWh (observed 266 -> 26.6)
+ENERGY_DISCHARGE_TOTAL_ADDRESS = 35209  # U32 x0.1 kWh (observed 0/8727 -> 872.7)
+ENERGY_DISCHARGE_DAY_ADDRESS = 35211  # U16 x0.1 kWh (observed 67 -> 6.7)
+
+# --- Ticket #40 (T17): inverter temperatures 35174..35176 ----------------
+# Official map V1.2 rows 55-57; field probe 2026-12-23. S16 x0.1 C
+# (signed — winter negatives must survive). 35227 "Heatsink Temperature 2"
+# DROPPED per kill criterion: FC03 exception code 2 (illegal data address)
+# on this firmware — never guess an address that does not answer.
+INVERTER_TEMP_BLOCK_ADDRESS = 35174
+INVERTER_TEMP_BLOCK_COUNT = 3
+INVERTER_AIR_TEMPERATURE_ADDRESS = 35174  # S16 x0.1 C (observed 336 -> 33.6)
+INVERTER_MODULE_TEMPERATURE_ADDRESS = 35175  # S16 x0.1 C (observed 509 -> 50.9)
+INVERTER_HEATSINK_TEMPERATURE_ADDRESS = 35176  # S16 x0.1 C (observed 423 -> 42.3)
+
 # Meter connect status (36003): labels from the official map V1.2.
 # 0x0124-style bit patterns render via the enum's unknown fallback.
 METER_CONNECT_STATUSES = {
@@ -439,6 +465,8 @@ VOLTAGE_SCALE = 0.1  # V per raw count (PV/phase/meter voltages)
 CURRENT_SCALE = 0.1  # A per raw count (PV/phase/meter currents)
 FREQUENCY_SCALE = 0.01  # Hz per raw count (phase frequencies)
 PV_ENERGY_SCALE = 0.1  # kWh per raw count (35191/35193, U32)
+ENERGY_COUNTER_SCALE = 0.1  # kWh per raw count (35199..35211 family, ticket #39)
+TEMPERATURE_SCALE = 0.1  # C per raw count (35174..35176, S16, ticket #40)
 POWER_FACTOR_SCALE = 0.001  # per raw count (36010..36013, S16)
 
 # Fail-safe: after MAX_CONSECUTIVE_FAILURES consecutive read failures the
