@@ -35,6 +35,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.goodwe_eha.const import (
     FAST_CHARGE_ENABLE_ADDRESS,
@@ -288,8 +289,6 @@ class TestFastChargeStopSocNumber:
 
     async def test_slider_rejects_out_of_range(self, hass, dongle) -> None:
         """Below the ticket-locked floor (10): rejected, state unchanged."""
-        from homeassistant.exceptions import ServiceValidationError
-
         await setup_entry(hass, dongle, enable_control=True)
         with pytest.raises(ServiceValidationError):
             await hass.services.async_call(
@@ -299,3 +298,134 @@ class TestFastChargeStopSocNumber:
             )
         assert hass.states.get(NUMBER_ENTITY_ID).state == "100"
         assert dongle.slave.received_writes == []
+
+
+class TestSetFastChargeService:
+    """``goodwe_eha.set_fast_charge`` — the automation-facing lever API."""
+
+    async def test_service_enable_writes_target_then_enable(
+        self, hass, dongle
+    ) -> None:
+        """The service applies the same locked 47546 -> 47545 order."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        await hass.services.async_call(
+            "goodwe_eha", "set_fast_charge",
+            {"enabled": True, "stop_soc": 80}, blocking=True,
+        )
+        assert dongle.slave.received_writes == [
+            (247, FAST_CHARGE_STOP_SOC_ADDRESS, (80,)),
+            (247, FAST_CHARGE_ENABLE_ADDRESS, (1,)),
+        ]
+
+    async def test_service_disable_writes_enable_zero_only(
+        self, hass, dongle
+    ) -> None:
+        """Restore-to-0 after an enable: the disable writes 47545=0."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        # Seed the enabled state (the honest scenario: disable AFTER an
+        # enable). A disable on an already-0 device skips (zero writes).
+        dongle.slave.registers[FAST_CHARGE_ENABLE_ADDRESS] = 1
+        await _settle(hass, entry)
+        await hass.services.async_call(
+            "goodwe_eha", "set_fast_charge",
+            {"enabled": False}, blocking=True,
+        )
+        assert dongle.slave.received_writes == [
+            (247, FAST_CHARGE_ENABLE_ADDRESS, (0,))
+        ]
+
+    async def test_service_enable_without_target_keeps_device_target(
+        self, hass, dongle
+    ) -> None:
+        """stop_soc omitted: the device's current 47546 stays untouched."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        await hass.services.async_call(
+            "goodwe_eha", "set_fast_charge",
+            {"enabled": True}, blocking=True,
+        )
+        assert dongle.slave.received_writes == [
+            (247, FAST_CHARGE_ENABLE_ADDRESS, (1,))
+        ]
+
+    async def test_service_rejects_stop_soc_with_disable(
+        self, hass, dongle
+    ) -> None:
+        """stop_soc is meaningless when disabling: honest rejection."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        with pytest.raises(ServiceValidationError, match="stop_soc"):
+            await hass.services.async_call(
+                "goodwe_eha", "set_fast_charge",
+                {"enabled": False, "stop_soc": 80}, blocking=True,
+            )
+        assert dongle.slave.received_writes == []
+
+    async def test_service_rejects_out_of_range_stop_soc(
+        self, hass, dongle
+    ) -> None:
+        """Schema-level range reject (probatio raises its own error types —
+        same convention as the set_tou_group schema tests)."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        with pytest.raises(Exception):
+            await hass.services.async_call(
+                "goodwe_eha", "set_fast_charge",
+                {"enabled": True, "stop_soc": 5}, blocking=True,
+            )
+        assert dongle.slave.received_writes == []
+
+    async def test_service_control_off_rejected(self, hass, dongle) -> None:
+        """No opt-in: notification + error, zero writes (v0.1.0 promise)."""
+        await setup_entry(hass, dongle, enable_control=False)
+        with pytest.raises(ServiceValidationError, match="control is not enabled"):
+            await hass.services.async_call(
+                "goodwe_eha", "set_fast_charge",
+                {"enabled": True}, blocking=True,
+            )
+        assert dongle.slave.received_writes == []
+
+    async def test_service_enable_skips_unchanged(self, hass, dongle) -> None:
+        """Device already enabled with the kept target: zero FC16."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        dongle.slave.registers[FAST_CHARGE_ENABLE_ADDRESS] = 1
+        await _settle(hass, entry)
+        await hass.services.async_call(
+            "goodwe_eha", "set_fast_charge",
+            {"enabled": True}, blocking=True,
+        )
+        assert dongle.slave.received_writes == []
+
+    async def test_service_multi_entry_targeting_and_ambiguity(
+        self, hass, dongle
+    ) -> None:
+        """Same resolution semantics as set_tou_group (shared resolver)."""
+        dongle2 = Dongle()
+        await dongle2.start()
+        try:
+            entry2 = await setup_entry(hass, dongle2, enable_control=True)
+            await setup_entry(hass, dongle, enable_control=True)
+            _fast_writes(entry2)
+            # Ambiguous without entry_id when two control entries are loaded.
+            with pytest.raises(ServiceValidationError, match="multiple"):
+                await hass.services.async_call(
+                    "goodwe_eha", "set_fast_charge",
+                    {"enabled": True}, blocking=True,
+                )
+            assert dongle.slave.received_writes == []
+            assert dongle2.slave.received_writes == []
+            # Targeting entry2 writes only to dongle2.
+            await hass.services.async_call(
+                "goodwe_eha", "set_fast_charge",
+                {"enabled": True, "stop_soc": 80, "entry_id": entry2.entry_id},
+                blocking=True,
+            )
+            assert dongle.slave.received_writes == []
+            assert dongle2.slave.received_writes == [
+                (247, FAST_CHARGE_STOP_SOC_ADDRESS, (80,)),
+                (247, FAST_CHARGE_ENABLE_ADDRESS, (1,)),
+            ]
+        finally:
+            await dongle2.close()

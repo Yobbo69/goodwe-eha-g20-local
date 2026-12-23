@@ -40,3 +40,50 @@ set_tou_group:
       selector:
         config_entry:
           integration: goodwe_eha
+set_fast_charge:
+  name: Set fast charge
+  description: >-
+    Enable or disable the fast-charge lever (grid top-up at roughly the
+    inverter's rated power, auto-stopping at the configured stop SOC)
+    through the guarded write path. Enabling writes the stop-SOC target
+    (47546) FIRST and then the enable register (47545=1); a target that
+    does not stick aborts before the enable, so fast charge never
+    engages on a stale target. Disabling writes 47545=0 only
+    (restore-to-0 — the register does not self-reset after the firmware
+    auto-stop). Values the device already holds are skipped (zero
+    writes, zero budget). Rejections and failures surface as a
+    persistent notification and raise an error; on success the lever
+    switch state refreshes from read-back. Note: "enabled" is not
+    "charging" — the switch reads ON while the function sits idle after
+    auto-stop.
+  fields:
+    enabled:
+      name: Enabled
+      description: >-
+        true engages fast charge, false disengages it (restore-to-0).
+      required: true
+      example: true
+      selector:
+        boolean:
+    stop_soc:
+      name: Stop SOC target
+      description: >-
+        The stop-SOC target (10-100 %) to write before enabling. Only
+        meaningful when enabling — combining it with enabled=false is
+        rejected. Omit to keep the device's current target.
+      required: false
+      example: 80
+      selector:
+        number:
+          min: 10
+          max: 100
+          mode: box
+    entry_id:
+      name: Integration entry
+      description: >-
+        Optional config entry ID when multiple GoodWe EHA G20 entries
+        are loaded.
+      required: false
+      selector:
+        config_entry:
+          integration: goodwe_eha

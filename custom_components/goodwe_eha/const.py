@@ -318,6 +318,8 @@ WATCHDOG_CONFIRM_POLLS = 3  # consecutive confirming polls before an action
 EVENT_TOU_GROUP_CHANGED = "goodwe_eha_tou_group_changed"
 # Ticket #17: the automation-facing lever service (goodwe_eha.set_tou_group).
 SERVICE_SET_TOU_GROUP = "set_tou_group"
+# Ticket #30 (T12): the fast-charge lever service (goodwe_eha.set_fast_charge).
+SERVICE_SET_FAST_CHARGE = "set_fast_charge"
 
 # 47606 / 47616: RAW-ONLY per the ticket #16 kill criteria — the official
 # map/vault claim per-mille scaling, but the only field observations are
