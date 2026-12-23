@@ -912,6 +912,12 @@ class GoodWeEhaRuntimeData:
     # platform at setup (control opt-in only). Same shutdown contract
     # as the sensor manager.
     tou_switch_manager: TouSwitchManager | None = None
+    # Ticket #30 (T12): the stop-SOC slider snapshot for the fast-charge
+    # lever. The number platform seeds/tracks it until the user's first
+    # interaction; the fast-charge switch consumes it on turn-on. None =
+    # untouched/unavailable -> the switch falls back to the device's
+    # current 47546 target.
+    fast_charge_target: int | None = None
     # Exact platforms forwarded in async_setup_entry (used by unload so
     # reconfigure mutations of entry.data never mismatch unload).
     loaded_platforms: tuple[Platform, ...] = ()

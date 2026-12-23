@@ -51,6 +51,9 @@ from custom_components.goodwe_eha.control import (
 
 from .helpers import Dongle, setup_entry
 
+SWITCH_ENTITY_ID = "switch.inverter_fast_charge_lever"
+NUMBER_ENTITY_ID = "number.inverter_fast_charge_stop_soc_target"
+
 G1_TYPE = 47549  # group 1 type byte (field-proven lever register)
 G2_TYPE = 47555  # group 2 type byte
 
@@ -143,3 +146,156 @@ async def test_control_path_writes_fast_charge_end_to_end(dongle: Any) -> None:
     ]
     assert guard.writes_used == 1
     assert notify.messages == []
+
+
+# --- Slice 4: HA-level switch entity -----------------------------------------
+
+
+async def _settle(hass, entry, polls: int = 1) -> None:
+    """One explicit slow-tier cycle per poll + let dispatched tasks settle."""
+    for _ in range(polls):
+        await entry.runtime_data.slow.async_refresh()
+        await hass.async_block_till_done()
+
+
+def _fast_writes(entry) -> None:
+    """Test-only: shrink the write path's verify/retry pauses."""
+    control = entry.runtime_data.control
+    control._verify_delay = 0.01
+    control._retry_delay = 0.01
+
+
+def _writes_to(dongle, address: int) -> list[int]:
+    """The values the fake slave received for one register."""
+    return [
+        values[0]
+        for _unit, addr, values in dongle.slave.received_writes
+        if addr == address
+    ]
+
+
+class TestFastChargeSwitch:
+    """``switch.inverter_fast_charge_lever`` — state, order, restore-to-0."""
+
+    async def test_switch_exists_and_state_is_raw_readback(
+        self, hass, dongle
+    ) -> None:
+        """State = the 47545 read-back (off at the seeded 0)."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        state = hass.states.get(SWITCH_ENTITY_ID)
+        assert state is not None
+        assert state.state == "off"
+        # Field-proven: enable=1 reads back on.
+        dongle.slave.registers[FAST_CHARGE_ENABLE_ADDRESS] = 1
+        await _settle(hass, entry)
+        assert hass.states.get(SWITCH_ENTITY_ID).state == "on"
+
+    async def test_no_switch_platform_without_opt_in(self, hass, dongle) -> None:
+        """Control off: zero fast-charge entities, zero write FCs."""
+        await setup_entry(hass, dongle, enable_control=False)
+        assert hass.states.get(SWITCH_ENTITY_ID) is None
+        assert hass.states.get(NUMBER_ENTITY_ID) is None
+        assert dongle.slave.received_writes == []
+
+    async def test_turn_on_writes_target_before_enable(
+        self, hass, dongle
+    ) -> None:
+        """Turn-on consumes the slider snapshot; 47546 lands BEFORE 47545."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        # Slider moved to 80 (snapshot semantics: no write yet).
+        await hass.services.async_call(
+            "number", "set_value",
+            {"entity_id": NUMBER_ENTITY_ID, "value": 80},
+            blocking=True,
+        )
+        assert dongle.slave.received_writes == []  # slider move = zero writes
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": SWITCH_ENTITY_ID}, blocking=True
+        )
+        assert dongle.slave.received_writes == [
+            (247, FAST_CHARGE_STOP_SOC_ADDRESS, (80,)),
+            (247, FAST_CHARGE_ENABLE_ADDRESS, (1,)),
+        ]
+
+    async def test_turn_off_writes_enable_zero_only(self, hass, dongle) -> None:
+        """Restore-to-0: disable touches 47545 and nothing else."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        dongle.slave.registers[FAST_CHARGE_ENABLE_ADDRESS] = 1
+        await _settle(hass, entry)
+        await hass.services.async_call(
+            "switch", "turn_off", {"entity_id": SWITCH_ENTITY_ID}, blocking=True
+        )
+        assert dongle.slave.received_writes == [
+            (247, FAST_CHARGE_ENABLE_ADDRESS, (0,))
+        ]
+
+    async def test_enable_with_unchanged_values_sends_zero_writes(
+        self, hass, dongle
+    ) -> None:
+        """Device already at target+enabled: turn-on is a no-op (endurance)."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        _fast_writes(entry)
+        dongle.slave.registers[FAST_CHARGE_ENABLE_ADDRESS] = 1
+        dongle.slave.registers[FAST_CHARGE_STOP_SOC_ADDRESS] = 100
+        await _settle(hass, entry)
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": SWITCH_ENTITY_ID}, blocking=True
+        )
+        assert dongle.slave.received_writes == []
+
+
+class TestFastChargeStopSocNumber:
+    """``number.inverter_fast_charge_stop_soc_target`` — snapshot semantics."""
+
+    async def test_slider_seeded_from_device_readback(self, hass, dongle) -> None:
+        """Setup seeds the slider (and the runtime holder) from 47546."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        state = hass.states.get(NUMBER_ENTITY_ID)
+        assert state is not None
+        assert state.state == "100"  # fake slave seeds 47546=100
+        assert entry.runtime_data.fast_charge_target == 100
+
+    async def test_slider_follows_device_until_first_touch(
+        self, hass, dongle
+    ) -> None:
+        """Untouched slider tracks the device target (no stale overwrite)."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        dongle.slave.registers[FAST_CHARGE_STOP_SOC_ADDRESS] = 85
+        await _settle(hass, entry)
+        assert hass.states.get(NUMBER_ENTITY_ID).state == "85"
+        assert entry.runtime_data.fast_charge_target == 85
+
+    async def test_slider_move_writes_nothing_and_freezes_snapshot(
+        self, hass, dongle
+    ) -> None:
+        """Snapshot contract: set_value is local-only; device edits stop
+        dragging the slider once the user expressed a target."""
+        entry = await setup_entry(hass, dongle, enable_control=True)
+        await hass.services.async_call(
+            "number", "set_value",
+            {"entity_id": NUMBER_ENTITY_ID, "value": 80},
+            blocking=True,
+        )
+        assert hass.states.get(NUMBER_ENTITY_ID).state == "80"
+        assert entry.runtime_data.fast_charge_target == 80
+        assert dongle.slave.received_writes == []  # zero FC16 from the slider
+        # A device-side change (app edit) no longer drags the touched slider.
+        dongle.slave.registers[FAST_CHARGE_STOP_SOC_ADDRESS] = 90
+        await _settle(hass, entry)
+        assert hass.states.get(NUMBER_ENTITY_ID).state == "80"
+
+    async def test_slider_rejects_out_of_range(self, hass, dongle) -> None:
+        """Below the ticket-locked floor (10): rejected, state unchanged."""
+        from homeassistant.exceptions import ServiceValidationError
+
+        await setup_entry(hass, dongle, enable_control=True)
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                "number", "set_value",
+                {"entity_id": NUMBER_ENTITY_ID, "value": 5},
+                blocking=True,
+            )
+        assert hass.states.get(NUMBER_ENTITY_ID).state == "100"
+        assert dongle.slave.received_writes == []

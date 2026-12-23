@@ -94,16 +94,18 @@ NOTIFICATION_ID_CONTROL_MISMATCH = "goodwe_eha_control_verify_mismatch"
 
 
 def _platforms_for(entry: GoodWeEhaConfigEntry) -> list[Platform]:
-    """The platforms this entry loads: sensor always, switch under opt-in.
+    """The platforms this entry loads: sensor always, switch+number under opt-in.
 
     Ticket #17: the lever-switch platform is the write surface, so it
     is forwarded only when ``enable_control`` is true — with control
     off the entry keeps the v0.1.0 read-only promise (zero switch
-    entities, zero write function codes).
+    entities, zero write function codes). Ticket #30 (T12) rides the
+    same gate: the fast-charge lever switch and its stop-SOC slider.
     """
     platforms = list(PLATFORMS)
     if _control_enabled(entry):
         platforms.append(Platform.SWITCH)
+        platforms.append(Platform.NUMBER)
     return platforms
 
 
