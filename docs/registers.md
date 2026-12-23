@@ -28,7 +28,7 @@ Three FC03 batches per cycle: `35181 ×4`, `35137 ×4`, `35301 ×2`.
 
 ## Slow Tier (`goodwe_eha_slow`, default `10 s`)
 
-Twenty-two FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`.
+Twenty-three FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35191 ×4`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`.
 
 ### Inverter — Status & Rated Power
 
@@ -55,6 +55,20 @@ All PV string voltage/current registers are decoded as **unsigned** `U16` (`uint
 | `35115` | 1 | `U16 ×0.1 V` | `sensor.inverter_pv4_voltage` | String 4 unused (`0`). |
 | `35116` | 1 | `U16 ×0.1 A` | `sensor.inverter_pv4_current` | String 4 unused (`0`). |
 | `35117` | 2 | `U32 W` | `sensor.inverter_mppt4_power` | Observed `0 W`. |
+
+### Inverter — PV Energy Totals (`35191..35194`, ticket #34)
+
+Official map V1.2 rows 70/71 — **absent from the voltrus community transcription**;
+the official PDF is the source of record. Read-only; one `35191 ×4` slow-tier
+batch covers both pairs. Field-verified 2026-12-23 by direct probe.
+
+| Address | Regs | Official type / scale | Entity ID | Observations & notes |
+|---:|---:|---|---|---|
+| `35191` | 2 | `U32 ×0.1 kWh` | `sensor.inverter_pv_energy_total` | Total PV production since installation. Probe 2026-12-23: raw `21995` → `2199.5 kWh`. |
+| `35193` | 2 | `U32 ×0.1 kWh` | `sensor.inverter_pv_energy_day` | Daily total; midnight reset per official spec — **not yet field-observed**. Probe 2026-12-23: raw `410` → `41.0 kWh`, cross-checked against the owner's app figure. |
+
+`35197` Hour-Total (`U32 ×1 h`) exists on the same map but is deliberately
+not exposed (ticket #34 scope). `35195..35196` are undocumented — untouched.
 
 ### Inverter — Per-Phase V/I/Frequency/Power (`35121..35135`)
 
