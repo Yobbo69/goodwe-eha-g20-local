@@ -33,7 +33,7 @@ Other G20-class firmware may work — the register map follows GoodWe's official
 
 ## Features
 
-- **106 read-only entities** across three devices — Inverter, Battery and Meter — grouped the way you think about them
+- **97 read-only entities** across three devices — Inverter, Battery and Meter — grouped the way you think about them
 - **Two-tier polling:** a fast tier (default 2 s) for live power flow, a slow tier (default 10 s) for SOC, work mode, PV strings, per-phase values, meter detail and BMS data — both intervals adjustable in the UI
 - **Options & reconfigure flows:** tune polling or point the integration at a new dongle IP without losing entity history
 - **Phase-system selection (ticket #43):** the setup form asks single or three phase. On a single-phase install the S/T phase registers are permanently zero, so choosing **single** never creates the 20 S/T entities (12 inverter + 8 meter) — phase R and everything else are always kept. The choice is stored on the entry and changeable later via **Reconfigure**; entries created before this option resolve to **three** (the default, show-everything).
