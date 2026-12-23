@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.goodwe_eha.const import (
     CONF_ENABLE_CONTROL,
     CONF_HOST,
+    CONF_PHASE_SYSTEM,
     CONF_PORT,
     CONF_UNIT_ID,
     DEFAULT_UNIT_ID,
@@ -118,9 +119,17 @@ class Dongle:
 
 
 async def setup_entry(
-    hass: Any, dongle: Dongle, *, enable_control: bool = False
+    hass: Any,
+    dongle: Dongle,
+    *,
+    enable_control: bool = False,
+    phase_system: str | None = None,
 ) -> MockConfigEntry:
-    """Add and set up a config entry pointed at the fake dongle."""
+    """Add and set up a config entry pointed at the fake dongle.
+
+    ``phase_system`` (ticket #43): when given, stored on the entry data;
+    ``None`` leaves the key absent, mirroring pre-#43 entries.
+    """
     data: dict[str, Any] = {
         CONF_HOST: dongle.host,
         CONF_PORT: dongle.port,
@@ -128,6 +137,8 @@ async def setup_entry(
     }
     if enable_control:
         data[CONF_ENABLE_CONTROL] = True
+    if phase_system is not None:
+        data[CONF_PHASE_SYSTEM] = phase_system
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=dongle.host,

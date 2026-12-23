@@ -7,7 +7,8 @@
         "data": {
           "host": "Dongle IP address",
           "port": "Modbus TCP port",
-          "unit_id": "Modbus unit id"
+          "unit_id": "Modbus unit id",
+          "phase_system": "Phase system (single hides the S/T phase sensors; three keeps them all)"
         }
       },
       "reconfigure": {
@@ -17,7 +18,8 @@
           "host": "Dongle IP address",
           "port": "Modbus TCP port",
           "unit_id": "Modbus unit id",
-          "enable_control": "Enable control (guarded writes to the inverter; default off)"
+          "enable_control": "Enable control (guarded writes to the inverter; default off)",
+          "phase_system": "Phase system (single hides the S/T phase sensors; three keeps them all)"
         }
       }
     },

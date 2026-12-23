@@ -38,6 +38,9 @@ INVERTER_POWER_ENTITY_ID = "sensor.inverter_power"
 WORK_MODE_ENTITY_ID = "sensor.inverter_work_mode"
 GRID_EXCHANGE_ENTITY_ID = "sensor.meter_grid_exchange"
 
+# Full set for the three-phase (default) mode. Single-mode coverage
+# (three minus the 20 S/T phase ids) lives in tests/test_phase_system.py
+# (SINGLE_PHASE_ENTITY_IDS / R_PHASE_ENTITY_IDS).
 ALL_ENTITY_IDS = [
     # Ticket #39 (T16) energy-counter family + Ticket #40 (T17) temps
     # (probe 2026-12-23)

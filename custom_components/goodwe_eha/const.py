@@ -29,6 +29,14 @@ CONF_UNIT_ID = "unit_id"
 CONF_FAST_SCAN_INTERVAL = "fast_scan_interval"
 CONF_SLOW_SCAN_INTERVAL = "slow_scan_interval"
 CONF_ENABLE_CONTROL = "enable_control"  # ticket #15 — opt-in write path (default false)
+# Ticket #43 (T18): phase-system selection asked at setup. "single" hides
+# the 20 S/T phase entities (permanently zero on single-phase installs);
+# "three" keeps them all. Phase R is never gated. Default three preserves
+# the show-everything behaviour for existing/three-phase installs.
+CONF_PHASE_SYSTEM = "phase_system"
+PHASE_SYSTEM_SINGLE = "single"
+PHASE_SYSTEM_THREE = "three"
+DEFAULT_PHASE_SYSTEM = PHASE_SYSTEM_THREE
 
 # Battery state of charge (tracer bullet, ticket #1): decimal address 37007
 # served via FC03 holding registers as a plain integer percent.
@@ -180,8 +188,9 @@ PV_BLOCK_COUNT = (MPPT4_POWER_ADDRESS + 2) - PV_BLOCK_ADDRESS  # 16
 
 # Per-phase inverter V/I/freq/power (Inverter device), one contiguous
 # block 35121..35135: V/U16 x0.1, I/U16 x0.1, freq/U16 x0.01,
-# power/S32 W. This installation is single-phase: R carries the real
-# values, S/T read 0 — entities exist for all phases and stay 0.
+# power/S32 W. The read plan is unchanged (S/T registers are still
+# polled), but S/T ENTITIES are only created when phase_system='three';
+# a 'single' entry exposes only the R phase entities.
 R_PHASE_VOLTAGE_ADDRESS = 35121  # U16 x0.1 V (observed 242.5)
 R_PHASE_CURRENT_ADDRESS = 35122  # U16 x0.1 A
 R_PHASE_FREQUENCY_ADDRESS = 35123  # U16 x0.01 Hz (observed 49.97)

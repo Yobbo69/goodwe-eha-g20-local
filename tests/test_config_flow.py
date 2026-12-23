@@ -20,9 +20,11 @@ from custom_components.goodwe_eha.const import (
     CONF_ENABLE_CONTROL,
     CONF_FAST_SCAN_INTERVAL,
     CONF_HOST,
+    CONF_PHASE_SYSTEM,
     CONF_PORT,
     CONF_SLOW_SCAN_INTERVAL,
     CONF_UNIT_ID,
+    DEFAULT_PHASE_SYSTEM,
     DEFAULT_PORT,
     DEFAULT_UNIT_ID,
     DOMAIN,
@@ -78,7 +80,12 @@ async def test_config_flow_rejects_unreachable_dongle(hass):
         for key in result["data_schema"].schema
         if getattr(key, "description", None)
     }
-    assert suggested == {CONF_HOST: "127.0.0.1", CONF_PORT: port, CONF_UNIT_ID: 247}
+    assert suggested == {
+        CONF_HOST: "127.0.0.1",
+        CONF_PORT: port,
+        CONF_UNIT_ID: 247,
+        CONF_PHASE_SYSTEM: DEFAULT_PHASE_SYSTEM,
+    }
 
 
 async def test_config_flow_accepts_valid_dongle(dongle, hass):
@@ -95,6 +102,7 @@ async def test_config_flow_accepts_valid_dongle(dongle, hass):
         CONF_HOST: dongle.host,
         CONF_PORT: dongle.port,
         CONF_UNIT_ID: 247,
+        CONF_PHASE_SYSTEM: DEFAULT_PHASE_SYSTEM,
     }
     assert dongle.host in result["title"]
 
@@ -304,6 +312,11 @@ async def test_reconfigure_form_schema_serializes_for_ui(dongle, hass):
     assert len(control) == 1
     assert control[0]["type"] == "boolean"
     assert control[0]["default"] is False
+    # Ticket #43: the phase-system select must serialize too.
+    phase = [f for f in fields if f["name"] == CONF_PHASE_SYSTEM]
+    assert len(phase) == 1
+    assert phase[0]["selector"]["select"]["options"] == ["single", "three"]
+    assert phase[0]["default"] == DEFAULT_PHASE_SYSTEM == "three"
 
 
 async def test_reconfigure_new_host_updates_unique_id_title_and_data(dongle, hass):
@@ -324,11 +337,13 @@ async def test_reconfigure_new_host_updates_unique_id_title_and_data(dongle, has
         assert entry.title == "GoodWe EHA G20 (localhost)"
         # Ticket #15: the reconfigure form carries the control opt-in; a
         # submit that does not set it persists the schema default (False).
+        # Ticket #43: the phase-system select persists its default too.
         assert entry.data == {
             CONF_HOST: "localhost",
             CONF_PORT: target.port,
             CONF_UNIT_ID: 247,
             CONF_ENABLE_CONTROL: False,
+            CONF_PHASE_SYSTEM: DEFAULT_PHASE_SYSTEM,
         }
     finally:
         await target.close()
