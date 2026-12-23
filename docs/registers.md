@@ -134,8 +134,8 @@ Read-only **sensors** of the EMS mode/limit config the app writes. v1 ships **no
 | `47510` | 1 | `S16 W` (export limit B) | `sensor.inverter_export_limit_b` | Observed `6000` W. Official map declares `S16`; signedness is a protocol fact (`int16_signed`), the W scale is taken as printed. |
 | `47511` | 1 | `U16` enum (EMS mode B) | `sensor.inverter_ems_mode_b` | Observed `1` = Auto (self-use). |
 | `47512` | 1 | `U16` (EMS power set B) | `sensor.inverter_ems_power_set_b` | Observed `0` W. |
-| `47545` | 1 | `U16` enum (fast-charge enable) | `sensor.inverter_fast_charge_enable` | Observed `0` = Disabled. |
-| `47546` | 1 | `U16 %` (fast-charge stop SOC) | `sensor.inverter_fast_charge_stop_soc` | Observed `100` %. |
+| `47545` | 1 | `U16` enum (fast-charge enable) | `sensor.inverter_fast_charge_enable` | Observed `0` = Disabled. **Lever-proven (ticket #30, 2026-12-23):** writable + functional — see Opt-in Control Levers below. |
+| `47546` | 1 | `U16 %` (fast-charge stop SOC) | `sensor.inverter_fast_charge_stop_soc` | Observed `100` %. **Lever-proven (ticket #30):** stop-SOC target — see Opt-in Control Levers below. |
 | `47612` | 1 | `U16` enum (TOU master switch) | `sensor.inverter_tou_master_switch` | Observed `1` = On. The TOU time-group registers `47547+` are exposed per-group by ticket #16 (see below); app-reflection lag still applies to writes. |
 
 ### Inverter — TOU Time Groups & Charge Config (ticket #16, read-only)
@@ -148,15 +148,19 @@ Read-only **sensors** of the EMS mode/limit config the app writes. v1 ships **no
 
 ### Inverter — Opt-in Control Levers (`enable_control`, FC16 qty=1)
 
-Loaded only when `enable_control` is enabled via **Reconfigure** (default off — zero writes when disabled). All writes go through `ControlWritePath.write_lever` (whitelist, fresh FC03 read-modify-write preserving `week_bits`, no-op skip, 60 s per-register cooldown, rolling 24h budget of 20 writes, FC03 write-then-verify with no blind retry on mismatch).
+Loaded only when `enable_control` is enabled via **Reconfigure** (default off — zero writes when disabled). TOU levers go through `ControlWritePath.write_lever` (fresh FC03 read-modify-write preserving `week_bits`, no-op skip); the fast-charge pair (ticket #30) goes through `ControlWritePath.write` with orchestration-level validation and skip-if-unchanged. All writes share the guard: whitelist, 60 s per-register cooldown, rolling 24h budget of 20 writes, FC03 write-then-verify with no blind retry on mismatch.
 
 | Address | Regs | Encoding | Entities / Service | Observations & notes |
 |---:|---:|---|---|---|
+| `47545` | 1 | `U16` enum ENABLED_DISABLED (`1` engage, `0` off) | `switch.inverter_fast_charge_lever` / `goodwe_eha.set_fast_charge` | Whitelisted & field-verified 2026-12-23 (issue #18 / vault A.6): `1` engages ≈ −10 kW grid charge; does **not** self-reset after the firmware auto-stop — disable must write `0` explicitly ("enabled" ≠ "charging"). Enable order: `47546` target first, then `47545=1`. |
+| `47546` | 1 | `U16 %` stop-SOC target (slider range 10–100) | `number.inverter_fast_charge_stop_soc_target` / `goodwe_eha.set_fast_charge` (`stop_soc`) | Whitelisted & field-verified 2026-12-23: charge auto-stops exactly at target (proven at 50 %). Snapshot semantics: the slider writes nothing; the target reaches the device only on enable. |
 | `47549` | 1 | Group 1 `+2` mode word (high = type byte: disabled = `type`, enabled = `255 − type`; low = `week_bits`) | `switch.inverter_tou_group_1_lever` / `goodwe_eha.set_tou_group` | Whitelisted & field-verified bidirectionally (type 6: ON `0xF9`, OFF `0x06`). |
 | `47555` | 1 | Group 2 `+2` mode word (same derived encoding) | `switch.inverter_tou_group_2_lever` / `goodwe_eha.set_tou_group` | Whitelisted & field-verified bidirectionally (type 6: ON `0xF9`, OFF `0x06`). |
 | `47561+` | 1 | Groups 3–8 `+2` mode words | `switch.inverter_tou_group_3..8_lever` (only when configured and watchdog-confirmed) | **Not whitelisted** — writes are rejected before any I/O with a notification and error until supervised probing confirms behaviour (ticket #18). |
 
 Service `goodwe_eha.set_tou_group` accepts `group` (`1..8`, strict integer), `enabled` (`bool`), and optional `entry_id` (config entry ID for multi-entry setups). On success the slow tier refreshes immediately so the switch and summary sensor reflect read-back truth.
+
+Service `goodwe_eha.set_fast_charge` (ticket #30) accepts `enabled` (`bool`), optional `stop_soc` (`10..100`, strict integer, **enable-only** — rejected together with `enabled=false`), and optional `entry_id`. Enable writes `47546` first, then `47545=1` (a target that does not stick aborts before the enable); disable writes `47545=0` only. Values the device already holds are skipped (zero writes, zero budget).
 
 ### Battery — Config/Status (ticket #5, read-only)
 
