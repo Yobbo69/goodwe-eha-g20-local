@@ -89,6 +89,7 @@ from .fastcharge import (
     disable_fast_charge,
     enable_fast_charge,
 )
+from .grid_energy import GridEnergyIntegrator, grid_energy_store_key
 from .modbus import GoodWeModbusClient, GoodWeModbusError
 from .tou import type_byte_address
 from .watchdog import TouWatchdogBridge
@@ -493,6 +494,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
             hass, slow, notify=_make_tou_notify(hass)
         )
     platforms = tuple(_platforms_for(entry))
+    # Ticket #33 amended scope: derived cumulative grid import/export.
+    # Restore BEFORE the first fast refresh so the first feed baselines
+    # onto the persisted totals (no integration across the restart gap).
+    grid_integrator = GridEnergyIntegrator(
+        hass, grid_energy_store_key(entry.entry_id)
+    )
+    await grid_integrator.async_restore()
     runtime = GoodWeEhaRuntimeData(
         client=client,
         fast=GoodWeFastCoordinator(
@@ -501,6 +509,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
             config_entry=entry,
             scan_interval=fast_interval,
             owns_client=False,
+            grid_integrator=grid_integrator,
         ),
         slow=slow,
         diagnostic=GoodWeDiagnosticCoordinator(
@@ -512,6 +521,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
         ),
         control=control,
         tou_bridge=tou_bridge,
+        grid_integrator=grid_integrator,
         loaded_platforms=platforms,
         inverter_device_id=inverter_device.id,
     )

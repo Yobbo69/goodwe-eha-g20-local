@@ -29,11 +29,14 @@ Entity-naming / device-assignment conventions (tickets #2, #4 and #5):
   the dynamic exception: one per configured group (up to 8), owned by
   ``TouSensorManager``, never deleted — a cleared group's sensor goes
   unavailable, never removed.
-* Meter energy totals (36015/36017) withhold ``state_class`` until their
-  not-accumulating anomaly and unit are field-confirmed, preventing
-  unverified readings from entering long-term statistics or the Energy
-  Dashboard. Ticket #5 config/status entities follow the same rule: no
-  ``state_class`` on setpoints until field-confirmed as measurements.
+* Meter energy entities were RETIRED 2026-12-23 (#33 amended scope):
+  the float32 totals 36015/36017 are dead on this firmware and the
+  "day" sell/buy counters 35199/35202 disagree with the GoodWe app.
+  In their place, two DERIVED cumulative sensors (grid_export_total /
+  grid_import_total, register=None) integrate the field-verified grid
+  exchange power every fast cycle (grid_energy.py). Ticket #5
+  config/status entities withhold ``state_class`` on setpoints until
+  field-confirmed as measurements.
 * Ticket #5 diagnostic entities (the 35 undocumented-region registers
   that moved during the 2026-12-21 scan) carry
   ``EntityCategory.DIAGNOSTIC`` and are **disabled by default**
@@ -95,7 +98,6 @@ from .const import (
     BMS_POWER_ADDRESS,
     BMS_RATED_CAPACITY_ADDRESS,
     BMS_SOH_ADDRESS,
-    BMS_TEMPERATURE_ADDRESS,
     DIAGNOSTIC_ADDRESSES,
     DIAGNOSTIC_UNDOCUMENTED_NOTE,
     DOMAIN,
@@ -106,8 +108,6 @@ from .const import (
     EMS_POWER_SET_B_ADDRESS,
     ENERGY_CHARGE_DAY_ADDRESS,
     ENERGY_CHARGE_TOTAL_ADDRESS,
-    ENERGY_DAY_BUY_ADDRESS,
-    ENERGY_DAY_SELL_ADDRESS,
     ENERGY_DISCHARGE_DAY_ADDRESS,
     ENERGY_DISCHARGE_TOTAL_ADDRESS,
     ENERGY_LOAD_DAY_ADDRESS,
@@ -128,12 +128,9 @@ from .const import (
     ISO_VALUE_ADDRESS,
     MAX_GRID_CHARGE_POWER_ADDRESS,
     MAX_PV_POWER_ADDRESS,
-    METER_CONNECT_STATUS_ADDRESS,
     METER_CURRENT_R_ADDRESS,
     METER_CURRENT_S_ADDRESS,
     METER_CURRENT_T_ADDRESS,
-    METER_ENERGY_BUY_ADDRESS,
-    METER_ENERGY_SELL_ADDRESS,
     METER_FREQUENCY_ADDRESS,
     METER_POWER_FACTOR_BLOCK_ADDRESS,
     METER_POWER_R_ADDRESS,
@@ -204,14 +201,11 @@ from .coordinator import (
     DATA_KEY_BMS_POWER,
     DATA_KEY_BMS_RATED_CAPACITY_RAW,
     DATA_KEY_BMS_SOH,
-    DATA_KEY_BMS_TEMPERATURE_RAW,
     DATA_KEY_EMS_FALLBACK_MODE,
     DATA_KEY_EMS_MODE_A,
     DATA_KEY_EMS_MODE_B,
     DATA_KEY_EMS_POWER_SET_A,
     DATA_KEY_EMS_POWER_SET_B,
-    DATA_KEY_ENERGY_DAY_BUY,
-    DATA_KEY_ENERGY_DAY_SELL,
     DATA_KEY_EXPORT_LIMIT_A,
     DATA_KEY_EXPORT_LIMIT_B,
     DATA_KEY_EXPORT_LIMIT_ENABLE_A,
@@ -219,6 +213,8 @@ from .coordinator import (
     DATA_KEY_FAST_CHARGE_ENABLE,
     DATA_KEY_FAST_CHARGE_STOP_SOC,
     DATA_KEY_GRID_EXCHANGE,
+    DATA_KEY_GRID_EXPORT_TOTAL,
+    DATA_KEY_GRID_IMPORT_TOTAL,
     DATA_KEY_HOUR_TOTAL,
     DATA_KEY_INVERTER_AIR_TEMPERATURE,
     DATA_KEY_INVERTER_APPARENT_POWER_R,
@@ -237,12 +233,9 @@ from .coordinator import (
     DATA_KEY_LOAD_TOTAL_RAW,
     DATA_KEY_MAX_GRID_CHARGE_POWER_RAW,
     DATA_KEY_MAX_PV_POWER,
-    DATA_KEY_METER_CONNECT_STATUS,
     DATA_KEY_METER_CURRENT_R,
     DATA_KEY_METER_CURRENT_S,
     DATA_KEY_METER_CURRENT_T,
-    DATA_KEY_METER_ENERGY_BUY,
-    DATA_KEY_METER_ENERGY_SELL,
     DATA_KEY_METER_FREQUENCY,
     DATA_KEY_METER_POWER_FACTOR_R,
     DATA_KEY_METER_POWER_FACTOR_S,
@@ -319,7 +312,9 @@ class GoodWeSensorEntityDescription(SensorEntityDescription):
     tier: Literal["fast", "slow", "diagnostic"]
     role: Literal["battery", "inverter", "meter"]
     data_key: str
-    register: int
+    # None for DERIVED sensors (ticket #33 amended scope): values the
+    # integration computes (grid_energy.py), not register-backed.
+    register: int | None = None
     raw_only: bool = False
     note: str | None = None
 
@@ -846,14 +841,6 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
     ),
     _raw_desc(
         "inverter",
-        "bms_temperature",
-        "inverter_bms_temperature",
-        DATA_KEY_BMS_TEMPERATURE_RAW,
-        BMS_TEMPERATURE_ADDRESS,
-        "Raw-only: BMS temperature (observed 0); S16 x0.1 degC scale unverified - firmware may not populate.",
-    ),
-    _raw_desc(
-        "inverter",
         "rssi",
         "inverter_rssi",
         DATA_KEY_RSSI_RAW,
@@ -950,15 +937,8 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
             "not yet field-observed (probe 2026-12-23)."
         ),
     ),
-    GoodWeSensorEntityDescription(
-        key="connect_status",
-        translation_key="meter_connect_status",
-        tier="slow",
-        role="meter",
-        data_key=DATA_KEY_METER_CONNECT_STATUS,
-        register=METER_CONNECT_STATUS_ADDRESS,
-        note="CT wiring check; undocumented bit patterns render as 'unknown'.",
-    ),
+    # meter connect status (36003) entity REMOVED 2026-12-23 (#33
+    # amended scope, owner decision): observed 0 = not checked.
     *(
         GoodWeSensorEntityDescription(
             key=f"power_factor_{ph}",
@@ -1337,64 +1317,50 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         note="Positive = export, negative = import (field-confirmed 2026-12-21).",
     ),
+    # Ticket #33 amended scope (2026-12-23): DERIVED cumulative grid
+    # totals. The register-backed entities that lived here were retired
+    # the same day — the float32 totals 36015/36017 are dead on this
+    # firmware (permanent 0.00, proven by re-probe) and the "day"
+    # sell/buy counters 35199/35202 disagree with the GoodWe app and
+    # fail the energy balance. These two integrate the field-verified
+    # grid exchange (35139, sign confirmed 2026-12-21) every fast cycle
+    # (grid_energy.py); not register-backed, so register=None.
     GoodWeSensorEntityDescription(
-        key="energy_sell",
-        translation_key="meter_energy_sell",
-        tier="slow",
+        key="grid_export_total",
+        translation_key="meter_grid_export_total",
+        tier="fast",
         role="meter",
-        data_key=DATA_KEY_METER_ENERGY_SELL,
-        register=METER_ENERGY_SELL_ADDRESS,
-        device_class=SensorDeviceClass.ENERGY,
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        suggested_display_precision=1,
-        note="Anomaly: observed 0.0 and not accumulating on 2026-12-21; unit unconfirmed, state_class withheld until verified.",
-    ),
-    GoodWeSensorEntityDescription(
-        key="energy_buy",
-        translation_key="meter_energy_buy",
-        tier="slow",
-        role="meter",
-        data_key=DATA_KEY_METER_ENERGY_BUY,
-        register=METER_ENERGY_BUY_ADDRESS,
-        device_class=SensorDeviceClass.ENERGY,
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        suggested_display_precision=1,
-        note="Anomaly: observed 0.0 and not accumulating on 2026-12-21; unit unconfirmed, state_class withheld until verified.",
-    ),
-    # Ticket #39 (T16): grid day counters (official map rows 74/75;
-    # U16 x0.1 kWh; integer registers — the float32 totals 36015/36017
-    # are dead on this firmware per the #33 re-probe). Field probe
-    # 2026-12-23.
-    GoodWeSensorEntityDescription(
-        key="energy_day_sell",
-        translation_key="meter_energy_day_sell",
-        tier="slow",
-        role="meter",
-        data_key=DATA_KEY_ENERGY_DAY_SELL,
-        register=ENERGY_DAY_SELL_ADDRESS,
+        data_key=DATA_KEY_GRID_EXPORT_TOTAL,
+        register=None,
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        suggested_display_precision=1,
+        suggested_display_precision=2,
         note=(
-            "Grid export today: midnight reset per the official map; "
-            "not yet field-observed (probe 2026-12-23)."
+            "DERIVED: cumulative grid export, integrated from the "
+            "grid-exchange power (35139, positive = export) every fast "
+            "cycle. Counts only while HA runs; lifetime figure starts "
+            "at sensor install, never matches the app's lifetime. "
+            "Restarts persist totals; gaps > 60 s do not accumulate."
         ),
     ),
     GoodWeSensorEntityDescription(
-        key="energy_day_buy",
-        translation_key="meter_energy_day_buy",
-        tier="slow",
+        key="grid_import_total",
+        translation_key="meter_grid_import_total",
+        tier="fast",
         role="meter",
-        data_key=DATA_KEY_ENERGY_DAY_BUY,
-        register=ENERGY_DAY_BUY_ADDRESS,
+        data_key=DATA_KEY_GRID_IMPORT_TOTAL,
+        register=None,
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        suggested_display_precision=1,
+        suggested_display_precision=2,
         note=(
-            "Grid import today: midnight reset per the official map; "
-            "not yet field-observed (probe 2026-12-23)."
+            "DERIVED: cumulative grid import, integrated from the "
+            "grid-exchange power (35139, negative = import) every fast "
+            "cycle. Counts only while HA runs; lifetime figure starts "
+            "at sensor install, never matches the app's lifetime. "
+            "Restarts persist totals; gaps > 60 s do not accumulate."
         ),
     ),
     *_meter_power_descriptions(),
@@ -1453,7 +1419,9 @@ class GoodWeSensorEntity(CoordinatorEntity[GoodWeTierCoordinator], SensorEntity)
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}-{description.role}-{description.key}"
         self._attr_device_info = _device_info(entry, description.role)
-        extra_attrs: dict[str, Any] = {"register": description.register}
+        extra_attrs: dict[str, Any] = {}
+        if description.register is not None:
+            extra_attrs["register"] = description.register
         if description.raw_only:
             extra_attrs["raw_only"] = True
         if description.note is not None:

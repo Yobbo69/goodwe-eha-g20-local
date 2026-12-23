@@ -94,9 +94,6 @@
       "inverter_iso_value": {
         "name": "ISO Value (Raw)"
       },
-      "inverter_bms_temperature": {
-        "name": "BMS Temperature (Raw)"
-      },
       "inverter_rssi": {
         "name": "RSSI (Raw)"
       },
@@ -108,9 +105,6 @@
       },
       "battery_discharge_allowance": {
         "name": "Discharge Allowance (Raw)"
-      },
-      "meter_connect_status": {
-        "name": "Connect Status"
       },
       "meter_power_factor_r": {
         "name": "Power Factor R"
@@ -162,6 +156,12 @@
       },
       "meter_grid_exchange": {
         "name": "Grid Exchange"
+      },
+      "meter_grid_export_total": {
+        "name": "Grid Export Total"
+      },
+      "meter_grid_import_total": {
+        "name": "Grid Import Total"
       },
       "inverter_rated_power_raw": {
         "name": "Rated Power (Raw)"
@@ -243,12 +243,6 @@
       },
       "inverter_load_total_power_raw": {
         "name": "Load Total Power (Raw)"
-      },
-      "meter_energy_sell": {
-        "name": "Energy Sell"
-      },
-      "meter_energy_buy": {
-        "name": "Energy Buy"
       },
       "meter_power_r": {
         "name": "Power R"
@@ -501,12 +495,6 @@
       },
       "battery_discharge_energy_day": {
         "name": "Discharge Energy Day"
-      },
-      "meter_energy_day_sell": {
-        "name": "Energy Day Sell"
-      },
-      "meter_energy_day_buy": {
-        "name": "Energy Day Buy"
       }
     },
     "switch": {

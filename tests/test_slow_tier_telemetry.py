@@ -31,7 +31,6 @@ from custom_components.goodwe_eha.const import (
     BMS_BLOCK_ADDRESS,
     BMS_BLOCK_COUNT,
     BMS_SOH_ADDRESS,
-    BMS_TEMPERATURE_ADDRESS,
     DEFAULT_UNIT_ID,
     EMS_FALLBACK_MODE_ADDRESS,
     EMS_MODE_A_ADDRESS,
@@ -52,8 +51,6 @@ from custom_components.goodwe_eha.const import (
     MAX_PV_POWER_ADDRESS,
     METER_BLOCK_ADDRESS,
     METER_BLOCK_COUNT,
-    METER_CONNECT_STATUS_ADDRESS,
-    METER_ENERGY_SELL_ADDRESS,
     METER_FREQUENCY_ADDRESS,
     METER_POWER_FACTOR_BLOCK_ADDRESS,
     METER_TOTAL_APPARENT_ADDRESS,
@@ -96,9 +93,6 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_BMS_POWER,
     DATA_KEY_BMS_RATED_CAPACITY_RAW,
     DATA_KEY_BMS_SOH,
-    DATA_KEY_BMS_TEMPERATURE_RAW,
-    DATA_KEY_ENERGY_DAY_BUY,
-    DATA_KEY_ENERGY_DAY_SELL,
     DATA_KEY_HOUR_TOTAL,
     DATA_KEY_INVERTER_AIR_TEMPERATURE,
     DATA_KEY_INVERTER_APPARENT_POWER_R,
@@ -115,12 +109,9 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_LOAD_ENERGY_TOTAL,
     DATA_KEY_LOAD_TOTAL_RAW,
     DATA_KEY_MAX_PV_POWER,
-    DATA_KEY_METER_CONNECT_STATUS,
     DATA_KEY_METER_CURRENT_R,
     DATA_KEY_METER_CURRENT_S,
     DATA_KEY_METER_CURRENT_T,
-    DATA_KEY_METER_ENERGY_BUY,
-    DATA_KEY_METER_ENERGY_SELL,
     DATA_KEY_METER_FREQUENCY,
     DATA_KEY_METER_POWER_FACTOR_R,
     DATA_KEY_METER_POWER_FACTOR_S,
@@ -187,9 +178,7 @@ EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, MPPT_CURRENT_BLOCK_ADDRESS, 4),  # 35345 x4
     (DEFAULT_UNIT_ID, PHASE_VAR_BLOCK_ADDRESS, 12),  # 35353 x12 (var + VA R/S/T)
     (DEFAULT_UNIT_ID, ISO_VALUE_ADDRESS, 1),  # 35365 RAW
-    (DEFAULT_UNIT_ID, BMS_TEMPERATURE_ADDRESS, 1),  # 35368 RAW
     (DEFAULT_UNIT_ID, RSSI_ADDRESS, 1),  # 36001 RAW
-    (DEFAULT_UNIT_ID, METER_CONNECT_STATUS_ADDRESS, 1),  # 36003 enum
     (DEFAULT_UNIT_ID, METER_POWER_FACTOR_BLOCK_ADDRESS, 4),  # 36010 x4
     (DEFAULT_UNIT_ID, METER_FREQUENCY_ADDRESS, 1),  # 36014
     (DEFAULT_UNIT_ID, METER_TOTAL_REACTIVE_ADDRESS, 2),  # 36033
@@ -336,7 +325,9 @@ class TestSlowTierDecodes:
             assert data[DATA_KEY_INVERTER_APPARENT_POWER_R] == 2570
             assert data[DATA_KEY_INVERTER_APPARENT_POWER_S] == 0
             assert data[DATA_KEY_INVERTER_APPARENT_POWER_T] == 0
-            assert data[DATA_KEY_METER_CONNECT_STATUS] == "not checked"
+            # 36003 connect-status read retired 2026-12-23 (#33
+            # amended scope): the key must never appear again.
+            assert "meter_connect_status" not in data
             assert data[DATA_KEY_METER_POWER_FACTOR_R] == pytest.approx(0.083)
             assert data[DATA_KEY_METER_POWER_FACTOR_S] == pytest.approx(1.0)
             assert data[DATA_KEY_METER_POWER_FACTOR_T] == pytest.approx(1.0)
@@ -356,7 +347,8 @@ class TestSlowTierDecodes:
             assert data[DATA_KEY_WARNING_CODE_RAW] == 0
             assert data[DATA_KEY_SAFETY_COUNTRY_RAW] == 9
             assert data[DATA_KEY_ISO_VALUE_RAW] == 7140
-            assert data[DATA_KEY_BMS_TEMPERATURE_RAW] == 0
+            # 35368 BMS temperature read retired 2026-12-23 (#33).
+            assert "bms_temperature_raw" not in data
             assert data[DATA_KEY_RSSI_RAW] == 0
             assert data[DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW] == 270
             assert data[DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW] == 25650
@@ -364,13 +356,16 @@ class TestSlowTierDecodes:
             await coord.async_shutdown()
 
     async def test_t16_energy_counters_decoded(self, dongle, hass):
-        """Ticket #39: probe-verified seeds decode per the 2026-12-23 verdicts."""
+        """Ticket #39: probe-verified seeds decode per the 2026-12-23
+        verdicts; day-sell/day-buy (35199/35202) retired 2026-12-23
+        (#33 amended scope) — the batch is still read, never decoded.
+        """
         coord = _seeded_slow(dongle, hass)
         try:
             await coord.async_config_entry_first_refresh()
             data = coord.data
-            assert data[DATA_KEY_ENERGY_DAY_SELL] == pytest.approx(25.6)
-            assert data[DATA_KEY_ENERGY_DAY_BUY] == pytest.approx(3.8)
+            assert "energy_day_sell" not in data
+            assert "energy_day_buy" not in data
             assert data[DATA_KEY_LOAD_ENERGY_TOTAL] == pytest.approx(1379.4)
             assert data[DATA_KEY_LOAD_ENERGY_DAY] == pytest.approx(26.7)
             assert data[DATA_KEY_BATTERY_CHARGE_ENERGY_TOTAL] == pytest.approx(898.9)
@@ -457,8 +452,12 @@ class TestSlowTierDecodes:
         try:
             await coord.async_config_entry_first_refresh()
             data = coord.data
-            assert data[DATA_KEY_METER_ENERGY_SELL] == 0.0
-            assert data[DATA_KEY_METER_ENERGY_BUY] == 0.0
+            # 36015/36017 float32 totals are dead on this firmware
+            # and their decode was retired 2026-12-23 (#33 amended
+            # scope): the block is read for powers, never decoded
+            # as energy.
+            assert "meter_energy_sell" not in data
+            assert "meter_energy_buy" not in data
             assert data[DATA_KEY_METER_POWER_TOTAL] == 79
             assert data[DATA_KEY_METER_POWER_R] == 0
             assert data[DATA_KEY_METER_POWER_S] == 0
@@ -549,18 +548,24 @@ class TestSlowTierFailSafeExtended:
             await fast.async_shutdown()
             await shared.close()
 
-    async def test_non_finite_float32_trips_fail_safe(self, dongle, hass):
-        """0xFFFF_FFFF (NaN) on meter energy totals trips slow fail-safe."""
+    async def test_retired_meter_energy_registers_are_inert(self, dongle, hass):
+        """0xFFFF words on the retired 36015/36017 totals must NOT trip
+        the slow fail-safe: those registers are never decoded anymore
+        (#33 amended scope, 2026-12-23). Before the retirement this
+        payload tripped fail-safe via float32; now it is inert.
+        """
         shared = dongle.client()
         coord = _seeded_slow(dongle, hass, client=shared, owns_client=False)
         try:
             await coord.async_config_entry_first_refresh()
-            dongle.slave.registers[METER_ENERGY_SELL_ADDRESS] = 0xFFFF
-            dongle.slave.registers[METER_ENERGY_SELL_ADDRESS + 1] = 0xFFFF
+            dongle.slave.registers[36015] = 0xFFFF
+            dongle.slave.registers[36016] = 0xFFFF
+            dongle.slave.registers[36017] = 0xFFFF
+            dongle.slave.registers[36018] = 0xFFFF
             for _ in range(MAX_CONSECUTIVE_FAILURES):
                 await coord.async_refresh()
-            assert coord.is_available is False
-            assert coord.serveable_data is None
+            assert coord.is_available is True
+            assert coord.serveable_data is not None
             assert shared.connected is True
         finally:
             await coord.async_shutdown()

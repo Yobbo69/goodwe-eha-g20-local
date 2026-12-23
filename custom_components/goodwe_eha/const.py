@@ -80,9 +80,11 @@ HOUR_TOTAL_ADDRESS = 35197  # U32 h (observed 1156; via widened 35191 x8 batch)
 MPPT_CURRENT_BLOCK_ADDRESS = 35345  # U16 x0.1 A x4 (observed 4.5/4.6/5.1/0.0)
 PHASE_VAR_BLOCK_ADDRESS = 35353  # S32 x6: var R/S/T then VA R/S/T (35353..35364)
 ISO_VALUE_ADDRESS = 35365  # U16 — RAW-ONLY (unit ambiguous: PDF 'SF 10, KOhm')
-BMS_TEMPERATURE_ADDRESS = 35368  # S16 x0.1 C — RAW-ONLY (reads 0, unverified)
+# 35368 BMS temperature REMOVED 2026-12-23 (owner decision, #33 amended
+# scope): RAW-ONLY, reads 0, scale unverified — not worth an entity.
 RSSI_ADDRESS = 36001  # U16 — RAW-ONLY (LAN dongle has no WiFi RSSI; reads 0)
-METER_CONNECT_STATUS_ADDRESS = 36003  # U16 enum (observed 0 = not checked)
+# 36003 meter connect status REMOVED 2026-12-23 (owner decision, #33
+# amended scope): observed 0 (not checked); CT check never run (47001/2=0).
 METER_POWER_FACTOR_BLOCK_ADDRESS = 36010  # S16 x0.001 x4: R/S/T/total
 METER_FREQUENCY_ADDRESS = 36014  # U16 x0.01 Hz (observed 5001 -> 50.01)
 METER_TOTAL_REACTIVE_ADDRESS = 36033  # S32 var (observed -540)
@@ -93,10 +95,14 @@ BATTERY_ALLOW_WH_BLOCK_ADDRESS = 10476  # U32 pair x2 — RAW-ONLY (scales contr
 # Official map V1.2 rows 74-82; field probe 2026-12-23 (read-only, unit
 # 247). Day counters U16, totals U32 (high word first), all x0.1 kWh;
 # day counters are inverter-measured ("Not from BMS" per the map).
+# RETIRED 2026-12-23 (#33 amended scope): the day-sell (35199) /
+# day-buy (35202) registers disagree with the GoodWe app (0 export /
+# 1.10 import vs 26.8 / 3.8) and fail the energy balance — the batch
+# below is still read for the load/charge/discharge counters, but
+# 35199/35202 are never decoded. Grid totals are DERIVED instead
+# (grid_energy.py integrates the field-verified 35139).
 ENERGY_COUNTER_BLOCK_ADDRESS = 35199
-ENERGY_COUNTER_BLOCK_COUNT = 13  # 35199..35211; gaps 35200/35201 read, never decoded
-ENERGY_DAY_SELL_ADDRESS = 35199  # U16 x0.1 kWh (observed 256 -> 25.6)
-ENERGY_DAY_BUY_ADDRESS = 35202  # U16 x0.1 kWh (observed 38 -> 3.8)
+ENERGY_COUNTER_BLOCK_COUNT = 13  # 35199..35211; gaps 35200/35201 + retired 35199/35202 read, never decoded
 ENERGY_LOAD_TOTAL_ADDRESS = 35203  # U32 x0.1 kWh (observed 0/13794 -> 1379.4)
 ENERGY_LOAD_DAY_ADDRESS = 35205  # U16 x0.1 kWh (observed 267 -> 26.7)
 ENERGY_CHARGE_TOTAL_ADDRESS = 35206  # U32 x0.1 kWh (observed 0/8989 -> 898.9)
@@ -115,19 +121,24 @@ INVERTER_AIR_TEMPERATURE_ADDRESS = 35174  # S16 x0.1 C (observed 336 -> 33.6)
 INVERTER_MODULE_TEMPERATURE_ADDRESS = 35175  # S16 x0.1 C (observed 509 -> 50.9)
 INVERTER_HEATSINK_TEMPERATURE_ADDRESS = 35176  # S16 x0.1 C (observed 423 -> 42.3)
 
-# Meter connect status (36003): labels from the official map V1.2.
-# 0x0124-style bit patterns render via the enum's unknown fallback.
-METER_CONNECT_STATUSES = {
-    0: "not checked",
-    1: "connect correctly",
-    2: "connect reverse (CT)",
-    4: "connect incorrectly",
-}
+# Meter connect status (36003) labels REMOVED 2026-12-23 with the entity.
 INVERTER_POWER_ADDRESS = 35137  # int32 W (observed 1496..1719)
 GRID_EXCHANGE_ADDRESS = 35139  # int32 W (observed -128..+33)
 # SIGN CONFIRMED 2026-12-21 (ticket #2 field test): positive = export,
 # negative = import — a live probe read +6009 W during an owner-verified
 # ~6 kW export, and the meter total (36025) agreed at +6027 W.
+
+# --- Ticket #33 amended scope: derived grid energy (grid_energy.py) -------
+# Cumulative import/export totals integrate the field-verified 35139
+# above (the official energy registers are dead/wrong on this firmware).
+GRID_ENERGY_STORE_VERSION = 1  # bump on any persisted-shape change
+# A feed gap longer than this never accumulates (tier unavailable / HA
+# suspended): re-baseline instead of fabricating energy. Fast cadence is
+# ~2 s, so 60 s = 30 missed cycles — a real outage, not a hiccup.
+GRID_ENERGY_MAX_GAP_SECONDS = 60.0
+# Persisted at most this often (plus once on shutdown), so the 2 s
+# cadence never hammers the disk.
+GRID_ENERGY_SAVE_INTERVAL_SECONDS = 60.0
 
 # --- Slow tier (~10 s, independently configurable) -----------------------
 WORK_MODE_ADDRESS = 35187  # enum, observed 1 = on-grid
@@ -203,18 +214,17 @@ TOTAL_LOAD_POWER_ADDRESS = 35171  # S32 W raw-only (observed 137; never tracked 
 LOAD_BLOCK_ADDRESS = BACKUP_LOAD_POWER_ADDRESS  # 35169
 LOAD_BLOCK_COUNT = (TOTAL_LOAD_POWER_ADDRESS + 2) - LOAD_BLOCK_ADDRESS  # 4
 
-# Meter detail (Meter device). Energy totals 36015/36017 are float32
-# (official map: "RO float, 2 regs"); ANOMALY: observed 0.0/0.0 and
-# NOT accumulating on 2026-12-21 — decode per the official type and
-# flag the anomaly in the entity description. Per-phase + total
-# power 36019..36026 are S32 W. One block 36015..36026.
-METER_ENERGY_SELL_ADDRESS = 36015  # float32 (observed 0.0, not accumulating)
-METER_ENERGY_BUY_ADDRESS = 36017  # float32 (observed 0.0, not accumulating)
+# Meter detail (Meter device). Energy totals 36015/36017 (float32) are
+# DEAD on this firmware — permanent 0.00, proven 2026-12-23 (#33: day-
+# sell read 25.6 kWh while the totals read zero) — and their entities
+# were RETIRED the same day. The block below is still read for the
+# per-phase + total powers (36019..36026, S32 W); 36015/36017 are
+# never decoded.
 METER_POWER_R_ADDRESS = 36019  # S32 W, 2 regs
 METER_POWER_S_ADDRESS = 36021  # S32 W, 2 regs
 METER_POWER_T_ADDRESS = 36023  # S32 W, 2 regs
 METER_POWER_TOTAL_ADDRESS = 36025  # S32 W, 2 regs (observed 0..79)
-METER_BLOCK_ADDRESS = METER_ENERGY_SELL_ADDRESS  # 36015
+METER_BLOCK_ADDRESS = 36015  # block start; 36015/36017 floats retired (#33)
 METER_BLOCK_COUNT = (METER_POWER_TOTAL_ADDRESS + 2) - METER_BLOCK_ADDRESS  # 12
 
 # Meter V/I (Meter device): U16 x0.1, one block 36052..36057 (R

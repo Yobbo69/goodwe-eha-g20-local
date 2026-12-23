@@ -89,8 +89,6 @@ from .const import (
     MAX_GRID_CHARGE_POWER_ADDRESS,
     METER_BLOCK_ADDRESS,
     METER_BLOCK_COUNT,
-    METER_ENERGY_BUY_ADDRESS,
-    METER_ENERGY_SELL_ADDRESS,
     METER_POWER_R_ADDRESS,
     METER_POWER_S_ADDRESS,
     METER_POWER_T_ADDRESS,
@@ -128,14 +126,13 @@ from .const import (
     AC_REACTIVE_POWER_ADDRESS,
     BATTERY1_VOLTAGE_ADDRESS,
     BATTERY_ALLOW_WH_BLOCK_ADDRESS,
-    BMS_TEMPERATURE_ADDRESS,
     # Ticket #39 (T16) energy-counter family + Ticket #40 (T17) temps
+    # (35199/35202 day-sell/day-buy retired 2026-12-23, #33 amended
+    # scope — the batch is still read for 35203..35211 only)
     ENERGY_CHARGE_DAY_ADDRESS,
     ENERGY_CHARGE_TOTAL_ADDRESS,
     ENERGY_COUNTER_BLOCK_ADDRESS,
     ENERGY_COUNTER_BLOCK_COUNT,
-    ENERGY_DAY_BUY_ADDRESS,
-    ENERGY_DAY_SELL_ADDRESS,
     ENERGY_DISCHARGE_DAY_ADDRESS,
     ENERGY_DISCHARGE_TOTAL_ADDRESS,
     ENERGY_LOAD_DAY_ADDRESS,
@@ -148,8 +145,6 @@ from .const import (
     HOUR_TOTAL_ADDRESS,
     ISO_VALUE_ADDRESS,
     MAX_PV_POWER_ADDRESS,
-    METER_CONNECT_STATUSES,
-    METER_CONNECT_STATUS_ADDRESS,
     METER_FREQUENCY_ADDRESS,
     METER_POWER_FACTOR_BLOCK_ADDRESS,
     METER_TOTAL_APPARENT_ADDRESS,
@@ -197,7 +192,6 @@ from .const import (
 )
 from .decode import (
     enum_label,
-    float32,
     int16_scaled,
     int16_signed,
     int32_signed,
@@ -207,6 +201,7 @@ from .decode import (
     uint32,
     uint32_scaled,
 )
+from .grid_energy import GridEnergyIntegrator
 from .modbus import (
     GoodWeModbusClient,
     GoodWeModbusError,
@@ -249,9 +244,7 @@ DATA_KEY_INVERTER_APPARENT_POWER_R = "inverter_apparent_power_r"
 DATA_KEY_INVERTER_APPARENT_POWER_S = "inverter_apparent_power_s"
 DATA_KEY_INVERTER_APPARENT_POWER_T = "inverter_apparent_power_t"
 DATA_KEY_ISO_VALUE_RAW = "iso_value_raw"
-DATA_KEY_BMS_TEMPERATURE_RAW = "bms_temperature_raw"
 DATA_KEY_RSSI_RAW = "rssi_raw"
-DATA_KEY_METER_CONNECT_STATUS = "meter_connect_status"
 DATA_KEY_METER_POWER_FACTOR_R = "meter_power_factor_r"
 DATA_KEY_METER_POWER_FACTOR_S = "meter_power_factor_s"
 DATA_KEY_METER_POWER_FACTOR_T = "meter_power_factor_t"
@@ -261,9 +254,9 @@ DATA_KEY_METER_TOTAL_REACTIVE_POWER = "meter_total_reactive_power"
 DATA_KEY_METER_TOTAL_APPARENT_POWER = "meter_total_apparent_power"
 DATA_KEY_BATTERY_CHARGE_ALLOWANCE_RAW = "battery_charge_allowance_raw"
 DATA_KEY_BATTERY_DISCHARGE_ALLOWANCE_RAW = "battery_discharge_allowance_raw"
-# Ticket #39 (T16): energy-counter family 35199..35211 (x0.1 kWh)
-DATA_KEY_ENERGY_DAY_SELL = "energy_day_sell"
-DATA_KEY_ENERGY_DAY_BUY = "energy_day_buy"
+# Ticket #39 (T16): energy-counter family 35199..35211 (x0.1 kWh).
+# Day-sell/day-buy (35199/35202) retired 2026-12-23 (#33 amended
+# scope) — wrong vs the GoodWe app; grid totals are derived instead.
 DATA_KEY_LOAD_ENERGY_TOTAL = "load_energy_total"
 DATA_KEY_LOAD_ENERGY_DAY = "load_energy_day"
 DATA_KEY_BATTERY_CHARGE_ENERGY_TOTAL = "battery_charge_energy_total"
@@ -276,6 +269,11 @@ DATA_KEY_INVERTER_MODULE_TEMPERATURE = "inverter_module_temperature"
 DATA_KEY_INVERTER_HEATSINK_TEMPERATURE = "inverter_heatsink_temperature"
 DATA_KEY_INVERTER_POWER = "inverter_power"
 DATA_KEY_GRID_EXCHANGE = "grid_exchange"
+# Ticket #33 amended scope: DERIVED cumulative grid totals (kWh),
+# integrated from DATA_KEY_GRID_EXCHANGE every fast cycle
+# (grid_energy.py). Not register-backed.
+DATA_KEY_GRID_EXPORT_TOTAL = "grid_export_total"
+DATA_KEY_GRID_IMPORT_TOTAL = "grid_import_total"
 DATA_KEY_SOC = "soc"
 DATA_KEY_WORK_MODE = "work_mode"
 
@@ -308,8 +306,6 @@ DATA_KEY_PER_PHASE_FREQUENCY_T = "phase_t_frequency"
 DATA_KEY_PER_PHASE_POWER_T = "phase_t_power"
 DATA_KEY_LOAD_BACKUP_POWER = "load_backup_power"
 DATA_KEY_LOAD_TOTAL_RAW = "load_total_power_raw"
-DATA_KEY_METER_ENERGY_SELL = "meter_energy_sell"
-DATA_KEY_METER_ENERGY_BUY = "meter_energy_buy"
 DATA_KEY_METER_POWER_R = "meter_power_r"
 DATA_KEY_METER_POWER_S = "meter_power_s"
 DATA_KEY_METER_POWER_T = "meter_power_t"
@@ -481,6 +477,13 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
         (int32 W, high word first), battery mode (enum)
       * 35137 x4 — inverter power (int32 W), grid exchange (int32 W)
       * 35301 x2 — PV total power (uint32 W)
+
+    Ticket #33 amended scope: when a ``GridEnergyIntegrator`` is wired
+    (grid_energy.py), every successful cycle also feeds the decoded
+    grid-exchange watts into it and injects the two DERIVED cumulative
+    totals (``grid_export_total`` / ``grid_import_total``, kWh) into
+    the tier data. A failed cycle never feeds — the integrator's gap
+    rule covers outages honestly.
     """
 
     def __init__(
@@ -488,12 +491,14 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
         hass: HomeAssistant,
         client: GoodWeModbusClient,
         config_entry: ConfigEntry | None = None,
+        grid_integrator: GridEnergyIntegrator | None = None,
         **kwargs: Any,
     ) -> None:
         """Fast tier polls at FAST_SCAN_INTERVAL unless overridden."""
         kwargs.setdefault("name", f"{DOMAIN}_fast")
         kwargs.setdefault("scan_interval", FAST_SCAN_INTERVAL)
         super().__init__(hass, client, config_entry=config_entry, **kwargs)
+        self._grid_integrator = grid_integrator
 
     async def _async_read_tier(self) -> dict[str, Any]:
         """Read the three fast-tier batches and decode every value."""
@@ -504,13 +509,23 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
         # (35139, int32) — 35137..35140 inclusive, derived from the
         # addresses so the read plan can never drift from the constants.
         ac_count = (GRID_EXCHANGE_ADDRESS - INVERTER_POWER_ADDRESS) + 2
-        battery = await self._client.read_holding_registers(
-            BATTERY_BLOCK_ADDRESS, BATTERY_BLOCK_COUNT
-        )
-        ac = await self._client.read_holding_registers(
-            INVERTER_POWER_ADDRESS, ac_count
-        )
-        pv = await self._client.read_holding_registers(PV_POWER_ADDRESS, 2)
+        try:
+            battery = await self._client.read_holding_registers(
+                BATTERY_BLOCK_ADDRESS, BATTERY_BLOCK_COUNT
+            )
+            ac = await self._client.read_holding_registers(
+                INVERTER_POWER_ADDRESS, ac_count
+            )
+            pv = await self._client.read_holding_registers(PV_POWER_ADDRESS, 2)
+        except Exception:
+            # Ticket #33 amended scope: a failed cycle saw UNKNOWN power —
+            # drop the integrator's delta-time reference so the next
+            # successful feed baselines instead of integrating across
+            # the failure window. Re-raise untouched: the base class
+            # applies the failure budget.
+            if self._grid_integrator is not None:
+                self._grid_integrator.rebaseline()
+            raise
 
         # Offsets within the battery block 35181..35184:
         #   +0 current (int16 x0.1 A), +1..+2 power (int32 W), +3 mode.
@@ -519,7 +534,7 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
         mode_off = BATTERY_MODE_ADDRESS - BATTERY_BLOCK_ADDRESS
         # Offset of grid exchange within the AC block 35137..35140.
         grid_off = GRID_EXCHANGE_ADDRESS - INVERTER_POWER_ADDRESS
-        return {
+        data = {
             DATA_KEY_BATTERY_CURRENT: int16_scaled(
                 battery[current_off : current_off + 1], BATTERY_CURRENT_SCALE
             ),
@@ -533,6 +548,19 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
             DATA_KEY_GRID_EXCHANGE: int32_signed(ac[grid_off : grid_off + 2]),
             DATA_KEY_PV_POWER: uint32(pv),
         }
+
+        # Ticket #33 amended scope: derive the cumulative grid totals.
+        # Feed ONLY on a successful decode (unreachable on a read
+        # failure — the exception propagates first and the integrator
+        # has already rebaselined), so tier outages become honest
+        # baselines, never fabricated energy.
+        if self._grid_integrator is not None:
+            integrator = self._grid_integrator
+            integrator.feed(int(data[DATA_KEY_GRID_EXCHANGE]))
+            await integrator.async_maybe_save()
+            data[DATA_KEY_GRID_EXPORT_TOTAL] = integrator.export_kwh
+            data[DATA_KEY_GRID_IMPORT_TOTAL] = integrator.import_kwh
+        return data
 
 
 class GoodWeSlowCoordinator(GoodWeTierCoordinator):
@@ -552,8 +580,9 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
                      freq (x0.01), power (int32 W)
       * 35169 x4   — backup load power (S32 W, promoted) + total load power (RAW-ONLY int32)
       * 35187 x1   — inverter work mode (enum)
-      * 36015 x12  — meter block: energy sell/buy (float32), power
-                     R/S/T/total (int32 W)
+      * 36015 x12  — meter block: power R/S/T/total (int32 W); the
+                     float32 energy totals 36015/36017 are dead on this
+                     firmware and retired (#33) — never decoded
       * 36052 x6   — meter V/I R/S/T (x0.1)
       * 37004 x5   — BMS block: max charge/discharge current (RAW-ONLY),
                      SOC (validated 0..100), SOH (%)
@@ -630,14 +659,10 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         iso = await self._client.read_holding_registers(
             ISO_VALUE_ADDRESS, 1
         )
-        bms_t = await self._client.read_holding_registers(
-            BMS_TEMPERATURE_ADDRESS, 1
-        )
+        # 35368 BMS temperature + 36003 meter connect status reads
+        # REMOVED 2026-12-23 (#33 amended scope, owner decision).
         rssi = await self._client.read_holding_registers(
             RSSI_ADDRESS, 1
-        )
-        meter_conn = await self._client.read_holding_registers(
-            METER_CONNECT_STATUS_ADDRESS, 1
         )
         meter_pf = await self._client.read_holding_registers(
             METER_POWER_FACTOR_BLOCK_ADDRESS, 4
@@ -832,11 +857,7 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
                 phase_var[10:12]
             ),
             DATA_KEY_ISO_VALUE_RAW: raw_value(iso),
-            DATA_KEY_BMS_TEMPERATURE_RAW: raw_value(bms_t),
             DATA_KEY_RSSI_RAW: raw_value(rssi),
-            DATA_KEY_METER_CONNECT_STATUS: enum_label(
-                meter_conn[0], METER_CONNECT_STATUSES
-            ),
             DATA_KEY_METER_POWER_FACTOR_R: int16_scaled(
                 meter_pf[0:1], POWER_FACTOR_SCALE
             ),
@@ -867,20 +888,16 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         }
 
         # Ticket #39 (T16): energy-counter family 35199..35211. Offsets
-        # derive from the block address; gaps 35200/35201 are read but
-        # never decoded (undocumented — 35195/35196 precedent). Day
-        # counters U16, totals U32 high-word-first, all x0.1 kWh.
+        # derive from the block address; gaps 35200/35201 AND the
+        # retired day-sell/day-buy (35199/35202 — wrong vs the GoodWe
+        # app, #33 amended scope 2026-12-23) are read but never
+        # decoded. Totals U32 high-word-first, day counters U16, all
+        # x0.1 kWh.
         def ec_at(addr: int, width: int = 1) -> list[int]:
             e_off = off(addr, ENERGY_COUNTER_BLOCK_ADDRESS)
             return energy_counters[e_off : e_off + width]
 
         energy_counter_data = {
-            DATA_KEY_ENERGY_DAY_SELL: uint16_scaled(
-                ec_at(ENERGY_DAY_SELL_ADDRESS), ENERGY_COUNTER_SCALE
-            ),
-            DATA_KEY_ENERGY_DAY_BUY: uint16_scaled(
-                ec_at(ENERGY_DAY_BUY_ADDRESS), ENERGY_COUNTER_SCALE
-            ),
             DATA_KEY_LOAD_ENERGY_TOTAL: uint32_scaled(
                 ec_at(ENERGY_LOAD_TOTAL_ADDRESS, 2), ENERGY_COUNTER_SCALE
             ),
@@ -968,18 +985,11 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         backup_off = off(BACKUP_LOAD_POWER_ADDRESS, LOAD_BLOCK_ADDRESS)
         total_off = off(TOTAL_LOAD_POWER_ADDRESS, LOAD_BLOCK_ADDRESS)
 
-        # Meter block 36015..36026: energy totals float32 (anomaly:
-        # observed 0.0/0.0 not accumulating — flagged in attributes and
-        # docs/registers.md), powers int32 W.
-        sell_off = off(METER_ENERGY_SELL_ADDRESS, METER_BLOCK_ADDRESS)
-        buy_off = off(METER_ENERGY_BUY_ADDRESS, METER_BLOCK_ADDRESS)
-        try:
-            meter_energy_sell = float32(meter[sell_off : sell_off + 2])
-            meter_energy_buy = float32(meter[buy_off : buy_off + 2])
-        except ValueError as err:
-            raise GoodWeProtocolError(
-                f"meter energy decode failed: {err}"
-            ) from err
+        # Meter block 36015..36026: the float32 energy totals
+        # (36015/36017) are DEAD on this firmware (permanent 0.00 —
+        # proven 2026-12-23, #33) and their entities were retired the
+        # same day; the block is still read for the powers below.
+        # 36015/36017 are never decoded.
         meter_power_offs = {
             DATA_KEY_METER_POWER_R: off(METER_POWER_R_ADDRESS, METER_BLOCK_ADDRESS),
             DATA_KEY_METER_POWER_S: off(METER_POWER_S_ADDRESS, METER_BLOCK_ADDRESS),
@@ -1057,8 +1067,6 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             ),
             DATA_KEY_SOC: soc,
             DATA_KEY_WORK_MODE: enum_label(mode[0], WORK_MODES),
-            DATA_KEY_METER_ENERGY_SELL: meter_energy_sell,
-            DATA_KEY_METER_ENERGY_BUY: meter_energy_buy,
             **{
                 key: int32_signed(meter[p_off : p_off + 2])
                 for key, p_off in meter_power_offs.items()
@@ -1213,6 +1221,11 @@ class GoodWeEhaRuntimeData:
     # untouched/unavailable -> the switch falls back to the device's
     # current 47546 target.
     fast_charge_target: int | None = None
+    # Ticket #33 amended scope: the derived grid-energy integrator
+    # (grid_energy.py) fed by the fast tier every cycle; persisted via
+    # HA Store. None when unwired (tests) — the fast tier then simply
+    # omits the two derived keys.
+    grid_integrator: GridEnergyIntegrator | None = None
     # Exact platforms forwarded in async_setup_entry (used by unload so
     # reconfigure mutations of entry.data never mismatch unload).
     loaded_platforms: tuple[Platform, ...] = ()
@@ -1227,6 +1240,10 @@ class GoodWeEhaRuntimeData:
             await self.tou_switch_manager.async_stop()
         if self.tou_bridge is not None:
             await self.tou_bridge.async_stop()
+        # Ticket #33: persist the derived grid totals BEFORE the tiers
+        # stop, so a clean shutdown never loses the last save interval.
+        if self.grid_integrator is not None:
+            await self.grid_integrator.async_save()
         await self.fast.async_shutdown()
         await self.slow.async_shutdown()
         await self.diagnostic.async_shutdown()
