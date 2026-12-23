@@ -289,8 +289,9 @@ class GoodWeSensorEntityDescription(SensorEntityDescription):
     note: str | None = None
     # Ticket #43 (T18): "s"/"t" tags the S/T phase descriptions that a
     # single-phase entry never instantiates. Phase R and everything else
-    # leave this None and are never gated.
-    phase: str | None = None
+    # leave this None and are never gated. The meter total-power tag
+    # ("total") also passes through here but is never gated.
+    phase_tag: str | None = None
 
 
 def _device_info(entry: GoodWeEhaConfigEntry, role: str) -> DeviceInfo:
@@ -429,7 +430,7 @@ def _phase_descriptions(phase: str) -> tuple[GoodWeSensorEntityDescription, ...]
             translation_key=f"inverter_phase_{phase}_voltage",
             tier="slow",
             role="inverter",
-            phase=phase,
+            phase_tag=phase,
             data_key=v_key,
             register=v_reg,
             device_class=SensorDeviceClass.VOLTAGE,
@@ -442,7 +443,7 @@ def _phase_descriptions(phase: str) -> tuple[GoodWeSensorEntityDescription, ...]
             translation_key=f"inverter_phase_{phase}_current",
             tier="slow",
             role="inverter",
-            phase=phase,
+            phase_tag=phase,
             data_key=i_key,
             register=i_reg,
             device_class=SensorDeviceClass.CURRENT,
@@ -455,7 +456,7 @@ def _phase_descriptions(phase: str) -> tuple[GoodWeSensorEntityDescription, ...]
             translation_key=f"inverter_phase_{phase}_frequency",
             tier="slow",
             role="inverter",
-            phase=phase,
+            phase_tag=phase,
             data_key=f_key,
             register=f_reg,
             device_class=SensorDeviceClass.FREQUENCY,
@@ -468,7 +469,7 @@ def _phase_descriptions(phase: str) -> tuple[GoodWeSensorEntityDescription, ...]
             translation_key=f"inverter_phase_{phase}_power",
             tier="slow",
             role="inverter",
-            phase=phase,
+            phase_tag=phase,
             data_key=p_key,
             register=p_reg,
             device_class=SensorDeviceClass.POWER,
@@ -486,7 +487,7 @@ def _meter_power_descriptions() -> tuple[GoodWeSensorEntityDescription, ...]:
             translation_key=f"meter_power_{phase}",
             tier="slow",
             role="meter",
-            phase=phase,
+            phase_tag=phase,
             data_key=data_key,
             register=reg,
             device_class=SensorDeviceClass.POWER,
@@ -510,7 +511,7 @@ def _meter_vi_descriptions() -> tuple[GoodWeSensorEntityDescription, ...]:
             translation_key=f"meter_{kind}_{phase}",
             tier="slow",
             role="meter",
-            phase=phase,
+            phase_tag=phase,
             data_key=data_key,
             register=reg,
             device_class=device_class,
@@ -740,7 +741,7 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
             translation_key=f"inverter_phase_{ph}_reactive_power",
             tier="slow",
             role="inverter",
-            phase=ph,
+            phase_tag=ph,
             data_key=data_key,
             register=PHASE_VAR_BLOCK_ADDRESS + off,
             device_class=SensorDeviceClass.REACTIVE_POWER,
@@ -759,7 +760,7 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
             translation_key=f"inverter_phase_{ph}_apparent_power",
             tier="slow",
             role="inverter",
-            phase=ph,
+            phase_tag=ph,
             data_key=data_key,
             register=PHASE_VAR_BLOCK_ADDRESS + 6 + off,
             device_class=SensorDeviceClass.APPARENT_POWER,
@@ -862,7 +863,7 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
             translation_key=f"meter_power_factor_{ph}",
             tier="slow",
             role="meter",
-            phase=ph,
+            phase_tag=ph,
             data_key=data_key,
             register=METER_POWER_FACTOR_BLOCK_ADDRESS + i,
             device_class=SensorDeviceClass.POWER_FACTOR,
@@ -1259,7 +1260,7 @@ async def async_setup_entry(
     descriptions = SENSOR_DESCRIPTIONS
     if phase_system == PHASE_SYSTEM_SINGLE:
         descriptions = tuple(
-            desc for desc in SENSOR_DESCRIPTIONS if desc.phase not in ("s", "t")
+            desc for desc in SENSOR_DESCRIPTIONS if desc.phase_tag not in ("s", "t")
         )
     async_add_entities(
         GoodWeSensorEntity(coordinators[desc.tier], entry, desc)

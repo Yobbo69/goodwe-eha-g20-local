@@ -38,6 +38,10 @@ _Avoid_: control mode (implies inverter state), write mode
 
 ### This integration
 
+**Phase system** (ticket #43, 2026-12-23):
+The setup-time single/three-phase choice (`CONF_PHASE_SYSTEM`, stored on the config entry, editable via Reconfigure). Default 'three' creates every phase entity; 'single' hides the 20 S/T phase entities (12 inverter + 8 meter) while phase R is always kept. The read plan is unchanged — the S/T registers are still polled, the entities are simply not created.
+_Avoid_: phase mode, single-phase mode (for the setting itself)
+
 **Fast tier**:
 The ~2-second polling class for live values that automations and dashboards act on (battery/grid/PV power, battery mode). Amended 2026-12-21 (ticket #2): state of charge and work mode are NOT fast-tier values — they move on the order of percent per minute / state per hour and belong to the slow tier.
 _Avoid_: real-time tier, live tier

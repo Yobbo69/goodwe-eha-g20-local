@@ -84,7 +84,7 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle reconfiguration of host, port, unit id, or control opt-in."""
+        """Handle reconfiguration of host, port, unit id, control opt-in, or phase-system select."""
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:

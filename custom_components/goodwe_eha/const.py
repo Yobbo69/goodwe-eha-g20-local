@@ -188,8 +188,9 @@ PV_BLOCK_COUNT = (MPPT4_POWER_ADDRESS + 2) - PV_BLOCK_ADDRESS  # 16
 
 # Per-phase inverter V/I/freq/power (Inverter device), one contiguous
 # block 35121..35135: V/U16 x0.1, I/U16 x0.1, freq/U16 x0.01,
-# power/S32 W. This installation is single-phase: R carries the real
-# values, S/T read 0 — entities exist for all phases and stay 0.
+# power/S32 W. The read plan is unchanged (S/T registers are still
+# polled), but S/T ENTITIES are only created when phase_system='three';
+# a 'single' entry exposes only the R phase entities.
 R_PHASE_VOLTAGE_ADDRESS = 35121  # U16 x0.1 V (observed 242.5)
 R_PHASE_CURRENT_ADDRESS = 35122  # U16 x0.1 A
 R_PHASE_FREQUENCY_ADDRESS = 35123  # U16 x0.01 Hz (observed 49.97)
