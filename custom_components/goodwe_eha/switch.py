@@ -213,7 +213,9 @@ class FastChargeSwitch(CoordinatorEntity[GoodWeTierCoordinator], SwitchEntity):
     State = the 47545 read-back at slow-tier cadence. **Enabled is not
     charging**: the register does not self-reset after the firmware
     auto-stop (field-proven 2026-12-23, vault A.6), so the switch can
-    read ON while the function sits idle — the entity copy says so.
+    read ON while the function sits idle. The enabled≠charging copy
+    lives in the set_fast_charge service description and registers.md
+    (hassfest forbids entity ``description`` translations).
 
     Turn-on consumes the stop-SOC slider snapshot (the runtime holder
     the number platform maintains; falls back to the device's current
