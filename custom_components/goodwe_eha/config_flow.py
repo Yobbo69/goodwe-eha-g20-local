@@ -21,20 +21,25 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import selector
 
 from .const import (
     CONF_ENABLE_CONTROL,
     CONF_FAST_SCAN_INTERVAL,
     CONF_HOST,
+    CONF_PHASE_SYSTEM,
     CONF_PORT,
     CONF_SLOW_SCAN_INTERVAL,
     CONF_UNIT_ID,
+    DEFAULT_PHASE_SYSTEM,
     DEFAULT_PORT,
     DEFAULT_UNIT_ID,
     DOMAIN,
     FAST_SCAN_INTERVAL,
     FAST_SCAN_INTERVAL_MAX,
     FAST_SCAN_INTERVAL_MIN,
+    PHASE_SYSTEM_SINGLE,
+    PHASE_SYSTEM_THREE,
     SLOW_SCAN_INTERVAL,
     SLOW_SCAN_INTERVAL_MAX,
     SLOW_SCAN_INTERVAL_MIN,
@@ -175,6 +180,19 @@ class GoodWeEhaConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             probatio.Optional(CONF_UNIT_ID, default=DEFAULT_UNIT_ID): probatio.All(
                 probatio.Coerce(int), probatio.Range(min=1, max=247)
+            ),
+            # Ticket #43 (T18): single/three-phase selection. Single hides
+            # the 20 S/T phase entities; three keeps them all (default —
+            # existing entries without the key resolve to three too).
+            # selector.SelectSelector validates AND serialises for the
+            # UI form (same contract as cv.boolean for the control field).
+            probatio.Optional(
+                CONF_PHASE_SYSTEM, default=DEFAULT_PHASE_SYSTEM
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[PHASE_SYSTEM_SINGLE, PHASE_SYSTEM_THREE],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
             ),
         }
         if include_control:

@@ -152,6 +152,8 @@ read-only 2026-12-23.
 
 Single-phase installation: phase R carries live readings while S and T stay `0` (all three phases are exposed for 3-phase installs). V/I/frequency use `uint16_scaled`.
 
+**Phase-system option (ticket #43):** the setup form asks single/three (default three, stored on the config entry, changeable via Reconfigure). Choosing **single** means the 20 S/T phase entities — inverter V/I/freq/power + reactive/apparent, and meter power/voltage/current/power-factor — are never created (no registry entries). Phase R is never gated and the read plan is untouched: the S/T registers stay in their batches; the dongle still reports them, the integration just stops exposing entities. The same gating applies to the meter per-phase rows below and the `35353..35364` reactive/apparent block.
+
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
 | `35121` | 1 | `U16 ×0.1 V` | `sensor.inverter_phase_r_voltage` | Observed `242.5 V`. |

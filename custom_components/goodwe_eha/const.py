@@ -29,6 +29,14 @@ CONF_UNIT_ID = "unit_id"
 CONF_FAST_SCAN_INTERVAL = "fast_scan_interval"
 CONF_SLOW_SCAN_INTERVAL = "slow_scan_interval"
 CONF_ENABLE_CONTROL = "enable_control"  # ticket #15 — opt-in write path (default false)
+# Ticket #43 (T18): phase-system selection asked at setup. "single" hides
+# the 20 S/T phase entities (permanently zero on single-phase installs);
+# "three" keeps them all. Phase R is never gated. Default three preserves
+# the show-everything behaviour for existing/three-phase installs.
+CONF_PHASE_SYSTEM = "phase_system"
+PHASE_SYSTEM_SINGLE = "single"
+PHASE_SYSTEM_THREE = "three"
+DEFAULT_PHASE_SYSTEM = PHASE_SYSTEM_THREE
 
 # Battery state of charge (tracer bullet, ticket #1): decimal address 37007
 # served via FC03 holding registers as a plain integer percent.
