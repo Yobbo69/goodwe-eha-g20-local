@@ -10,10 +10,6 @@ the same seam tickets #2/#4 established. Covers:
   enum labels where the map defines them (mbmap.nobrega.me hybrid-ems
   rev 4 — tested on identical firmware — plus the voltrus.id V1.1.1
   transcription, CC BY 4.0).
-- 45350 "Battery capacity" stays RAW-ONLY: the evening correction flags
-  it as suspect-mislabelled (same 942 as 37076, raw drifted 942->9420,
-  "Ah" absurd for a ~9 kWh pack) — GLOSSARY raw-only rule, no guessed
-  scaling.
 - Read-only guarantee: config registers are decoded to plain values;
   nothing in v1 writes to the device.
 """
@@ -23,7 +19,6 @@ from __future__ import annotations
 import pytest
 
 from custom_components.goodwe_eha.const import (
-    BATTERY_CAPACITY_CONFIG_ADDRESS,
     BATTERY_MIN_SOC_CONFIG_ADDRESS,
     DEFAULT_UNIT_ID,
     EMS_FALLBACK_MODE_ADDRESS,
@@ -42,7 +37,6 @@ from custom_components.goodwe_eha.const import (
     WORK_MODE_SETTING_ADDRESS,
 )
 from custom_components.goodwe_eha.coordinator import (
-    DATA_KEY_BATTERY_CAPACITY_CONFIG_RAW,
     DATA_KEY_BATTERY_MIN_SOC_CONFIG,
     DATA_KEY_EMS_FALLBACK_MODE,
     DATA_KEY_EMS_MODE_A,
@@ -72,7 +66,6 @@ EXPECTED_CONFIG_BATCHES = [
     (EXPORT_LIMIT_ENABLE_B_ADDRESS, 4),  # 47509..47512 export B + EMS mode/set B
     (FAST_CHARGE_ENABLE_ADDRESS, 2),  # 47545 enable + 47546 stop SOC
     (TOU_MASTER_SWITCH_ADDRESS, 1),  # 47612 TOU master switch
-    (BATTERY_CAPACITY_CONFIG_ADDRESS, 1),  # 45350 capacity config (RAW-ONLY)
     (BATTERY_MIN_SOC_CONFIG_ADDRESS, 1),  # 45356 min SOC config
 ]
 
@@ -214,13 +207,13 @@ class TestConfigDecodes:
         finally:
             await coord.async_shutdown()
 
-    async def test_battery_config_raw_and_percent(self, dongle, hass):
-        """45350 ships raw (suspect mislabel); 45356 is plain percent."""
+    async def test_battery_min_soc_config_percent(self, dongle, hass):
+        """45356 min-SOC config is plain percent (45350 retired 2026-12-23)."""
         coord = _seeded_slow(dongle, hass)
         try:
             await coord.async_config_entry_first_refresh()
             data = coord.data
-            assert data[DATA_KEY_BATTERY_CAPACITY_CONFIG_RAW] == 942
+            assert "battery_capacity_config_raw" not in data
             assert data[DATA_KEY_BATTERY_MIN_SOC_CONFIG] == 5
         finally:
             await coord.async_shutdown()

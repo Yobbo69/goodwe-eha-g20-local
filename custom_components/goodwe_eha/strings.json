@@ -88,23 +88,8 @@
       "inverter_warning_code": {
         "name": "Warning Code"
       },
-      "inverter_safety_country": {
-        "name": "Safety Country"
-      },
-      "inverter_iso_value": {
-        "name": "ISO Value (Raw)"
-      },
-      "inverter_rssi": {
-        "name": "RSSI (Raw)"
-      },
       "battery_voltage": {
         "name": "Voltage"
-      },
-      "battery_charge_allowance": {
-        "name": "Charge Allowance (Raw)"
-      },
-      "battery_discharge_allowance": {
-        "name": "Discharge Allowance (Raw)"
       },
       "meter_power_factor_r": {
         "name": "Power Factor R"
@@ -162,9 +147,6 @@
       },
       "meter_grid_import_total": {
         "name": "Grid Import Total"
-      },
-      "inverter_rated_power_raw": {
-        "name": "Rated Power (Raw)"
       },
       "inverter_pv1_voltage": {
         "name": "PV1 Voltage"
@@ -241,9 +223,6 @@
       "inverter_load_backup_power": {
         "name": "Load Backup Power"
       },
-      "inverter_load_total_power_raw": {
-        "name": "Load Total Power (Raw)"
-      },
       "meter_power_r": {
         "name": "Power R"
       },
@@ -276,15 +255,6 @@
       },
       "battery_state_of_health": {
         "name": "State of Health"
-      },
-      "battery_bms_max_charge_current_raw": {
-        "name": "BMS Max Charge Current (Raw)"
-      },
-      "battery_bms_max_discharge_current_raw": {
-        "name": "BMS Max Discharge Current (Raw)"
-      },
-      "battery_bms_rated_capacity_raw": {
-        "name": "BMS Rated Capacity (Raw)"
       },
       "battery_bms_power": {
         "name": "BMS Power"
@@ -358,116 +328,8 @@
       "tou_group_8": {
         "name": "TOU Group 8"
       },
-      "battery_capacity_config_raw": {
-        "name": "Capacity Config (Raw)"
-      },
       "battery_min_soc_config": {
         "name": "Min SOC Config"
-      },
-      "inverter_diag_48920": {
-        "name": "Diagnostic 48920 (Undocumented)"
-      },
-      "inverter_diag_48921": {
-        "name": "Diagnostic 48921 (Undocumented)"
-      },
-      "inverter_diag_48922": {
-        "name": "Diagnostic 48922 (Undocumented)"
-      },
-      "inverter_diag_48923": {
-        "name": "Diagnostic 48923 (Undocumented)"
-      },
-      "inverter_diag_48924": {
-        "name": "Diagnostic 48924 (Undocumented)"
-      },
-      "inverter_diag_48925": {
-        "name": "Diagnostic 48925 (Undocumented)"
-      },
-      "inverter_diag_48928": {
-        "name": "Diagnostic 48928 (Undocumented)"
-      },
-      "inverter_diag_48930": {
-        "name": "Diagnostic 48930 (Undocumented)"
-      },
-      "inverter_diag_48933": {
-        "name": "Diagnostic 48933 (Undocumented)"
-      },
-      "inverter_diag_48936": {
-        "name": "Diagnostic 48936 (Undocumented)"
-      },
-      "inverter_diag_48939": {
-        "name": "Diagnostic 48939 (Undocumented)"
-      },
-      "inverter_diag_48940": {
-        "name": "Diagnostic 48940 (Undocumented)"
-      },
-      "inverter_diag_48943": {
-        "name": "Diagnostic 48943 (Undocumented)"
-      },
-      "inverter_diag_48946": {
-        "name": "Diagnostic 48946 (Undocumented)"
-      },
-      "inverter_diag_48947": {
-        "name": "Diagnostic 48947 (Undocumented)"
-      },
-      "inverter_diag_48949": {
-        "name": "Diagnostic 48949 (Undocumented)"
-      },
-      "inverter_diag_48979": {
-        "name": "Diagnostic 48979 (Undocumented)"
-      },
-      "inverter_diag_48980": {
-        "name": "Diagnostic 48980 (Undocumented)"
-      },
-      "inverter_diag_48981": {
-        "name": "Diagnostic 48981 (Undocumented)"
-      },
-      "inverter_diag_48982": {
-        "name": "Diagnostic 48982 (Undocumented)"
-      },
-      "inverter_diag_48983": {
-        "name": "Diagnostic 48983 (Undocumented)"
-      },
-      "inverter_diag_48985": {
-        "name": "Diagnostic 48985 (Undocumented)"
-      },
-      "inverter_diag_60072": {
-        "name": "Diagnostic 60072 (Undocumented)"
-      },
-      "inverter_diag_60073": {
-        "name": "Diagnostic 60073 (Undocumented)"
-      },
-      "inverter_diag_60080": {
-        "name": "Diagnostic 60080 (Undocumented)"
-      },
-      "inverter_diag_60084": {
-        "name": "Diagnostic 60084 (Undocumented)"
-      },
-      "inverter_diag_60086": {
-        "name": "Diagnostic 60086 (Undocumented)"
-      },
-      "inverter_diag_60088": {
-        "name": "Diagnostic 60088 (Undocumented)"
-      },
-      "inverter_diag_60090": {
-        "name": "Diagnostic 60090 (Undocumented)"
-      },
-      "inverter_diag_60092": {
-        "name": "Diagnostic 60092 (Undocumented)"
-      },
-      "inverter_diag_60095": {
-        "name": "Diagnostic 60095 (Undocumented)"
-      },
-      "inverter_diag_60103": {
-        "name": "Diagnostic 60103 (Undocumented)"
-      },
-      "inverter_diag_60104": {
-        "name": "Diagnostic 60104 (Undocumented)"
-      },
-      "inverter_diag_60106": {
-        "name": "Diagnostic 60106 (Undocumented)"
-      },
-      "inverter_diag_60190": {
-        "name": "Diagnostic 60190 (Undocumented)"
       },
       "inverter_load_energy_total": {
         "name": "Load Energy Total"

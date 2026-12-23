@@ -41,7 +41,7 @@ async def test_soc_decodes_as_plain_integer_percent(dongle, hass):
         for _unit, addr, count in dongle.slave.received_requests
     }
     assert (SOC_ADDRESS, 1) not in addrs  # rides the BMS block now
-    assert (37004, 5) in addrs  # BMS block carrying SOC at +3
+    assert (SOC_ADDRESS, 2) in addrs  # BMS block (SOC + SOH) anchored at 37007
     assert SOC_ADDRESS == 37007
 
 

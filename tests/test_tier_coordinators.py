@@ -20,6 +20,7 @@ from custom_components.goodwe_eha.const import (
     BATTERY_BLOCK_ADDRESS,
     BATTERY_BLOCK_COUNT,
     BMS_BLOCK_ADDRESS,
+    BMS_BLOCK_COUNT,
     DEFAULT_UNIT_ID,
     FAST_SCAN_INTERVAL,
     INVERTER_POWER_ADDRESS,
@@ -138,7 +139,7 @@ class TestSlowTierCoordinator:
             await coord.async_shutdown()
 
     async def test_reads_soc_and_work_mode_exact_addresses(self, dongle, hass):
-        """SOC rides the 37004..37008 BMS block; work mode stays 35187 x1."""
+        """SOC rides the 37007..37008 BMS block (SOC + SOH); work mode stays 35187 x1."""
         coord = GoodWeSlowCoordinator(
             hass, dongle.client(), config_entry=dongle.entry()
         )
@@ -147,7 +148,7 @@ class TestSlowTierCoordinator:
             addrs = {
                 (addr, count) for _unit, addr, count in dongle.slave.received_requests
             }
-            assert (BMS_BLOCK_ADDRESS, 5) in addrs
+            assert (BMS_BLOCK_ADDRESS, BMS_BLOCK_COUNT) in addrs
             assert (WORK_MODE_ADDRESS, 1) in addrs
         finally:
             await coord.async_shutdown()
