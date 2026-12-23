@@ -75,28 +75,31 @@ AC_REACTIVE_POWER_ADDRESS = 35141  # S32 var (observed -537)
 AC_APPARENT_POWER_ADDRESS = 35143  # S32 VA (observed 2541)
 BATTERY1_VOLTAGE_ADDRESS = 35180  # U16 x0.1 V (observed 3823 -> 382.3 V)
 WARNING_CODE_ADDRESS = 35185  # U16 bitfield — RAW-ONLY (bit table not extracted)
-SAFETY_COUNTRY_ADDRESS = 35186  # U16 — RAW-ONLY (labels unconfirmed; observed 9)
 HOUR_TOTAL_ADDRESS = 35197  # U32 h (observed 1156; via widened 35191 x8 batch)
 MPPT_CURRENT_BLOCK_ADDRESS = 35345  # U16 x0.1 A x4 (observed 4.5/4.6/5.1/0.0)
 PHASE_VAR_BLOCK_ADDRESS = 35353  # S32 x6: var R/S/T then VA R/S/T (35353..35364)
-ISO_VALUE_ADDRESS = 35365  # U16 — RAW-ONLY (unit ambiguous: PDF 'SF 10, KOhm')
-BMS_TEMPERATURE_ADDRESS = 35368  # S16 x0.1 C — RAW-ONLY (reads 0, unverified)
-RSSI_ADDRESS = 36001  # U16 — RAW-ONLY (LAN dongle has no WiFi RSSI; reads 0)
-METER_CONNECT_STATUS_ADDRESS = 36003  # U16 enum (observed 0 = not checked)
+# 35365 ISO value, 35368 BMS temperature, 36001 RSSI, 36003 meter connect
+# status REMOVED 2026-12-23 (owner decision): RAW-ONLY, constant/unreadable
+# or no-WiFi-radio values — not worth entities.
 METER_POWER_FACTOR_BLOCK_ADDRESS = 36010  # S16 x0.001 x4: R/S/T/total
 METER_FREQUENCY_ADDRESS = 36014  # U16 x0.01 Hz (observed 5001 -> 50.01)
 METER_TOTAL_REACTIVE_ADDRESS = 36033  # S32 var (observed -540)
 METER_TOTAL_APPARENT_ADDRESS = 36041  # S32 VA (observed 733)
-BATTERY_ALLOW_WH_BLOCK_ADDRESS = 10476  # U32 pair x2 — RAW-ONLY (scales contradict)
+# 10476/10478 charge + discharge allowance REMOVED 2026-12-23 (owner
+# decision): RAW-ONLY, x0.1 kWh vs Wh scales contradict — unresolved.
 
 # --- Ticket #39 (T16): energy-counter family 35199..35211 ----------------
 # Official map V1.2 rows 74-82; field probe 2026-12-23 (read-only, unit
 # 247). Day counters U16, totals U32 (high word first), all x0.1 kWh;
 # day counters are inverter-measured ("Not from BMS" per the map).
+# RETIRED 2026-12-23 (#33 amended scope): the day-sell (35199) /
+# day-buy (35202) registers disagree with the GoodWe app (0 export /
+# 1.10 import vs 26.8 / 3.8) and fail the energy balance — the batch
+# below is still read for the load/charge/discharge counters, but
+# 35199/35202 are never decoded. Grid totals are DERIVED instead
+# (grid_energy.py integrates the field-verified 35139).
 ENERGY_COUNTER_BLOCK_ADDRESS = 35199
-ENERGY_COUNTER_BLOCK_COUNT = 13  # 35199..35211; gaps 35200/35201 read, never decoded
-ENERGY_DAY_SELL_ADDRESS = 35199  # U16 x0.1 kWh (observed 256 -> 25.6)
-ENERGY_DAY_BUY_ADDRESS = 35202  # U16 x0.1 kWh (observed 38 -> 3.8)
+ENERGY_COUNTER_BLOCK_COUNT = 13  # 35199..35211; gaps 35200/35201 + retired 35199/35202 read, never decoded
 ENERGY_LOAD_TOTAL_ADDRESS = 35203  # U32 x0.1 kWh (observed 0/13794 -> 1379.4)
 ENERGY_LOAD_DAY_ADDRESS = 35205  # U16 x0.1 kWh (observed 267 -> 26.7)
 ENERGY_CHARGE_TOTAL_ADDRESS = 35206  # U32 x0.1 kWh (observed 0/8989 -> 898.9)
@@ -115,19 +118,24 @@ INVERTER_AIR_TEMPERATURE_ADDRESS = 35174  # S16 x0.1 C (observed 336 -> 33.6)
 INVERTER_MODULE_TEMPERATURE_ADDRESS = 35175  # S16 x0.1 C (observed 509 -> 50.9)
 INVERTER_HEATSINK_TEMPERATURE_ADDRESS = 35176  # S16 x0.1 C (observed 423 -> 42.3)
 
-# Meter connect status (36003): labels from the official map V1.2.
-# 0x0124-style bit patterns render via the enum's unknown fallback.
-METER_CONNECT_STATUSES = {
-    0: "not checked",
-    1: "connect correctly",
-    2: "connect reverse (CT)",
-    4: "connect incorrectly",
-}
+# Meter connect status (36003) labels REMOVED 2026-12-23 with the entity.
 INVERTER_POWER_ADDRESS = 35137  # int32 W (observed 1496..1719)
 GRID_EXCHANGE_ADDRESS = 35139  # int32 W (observed -128..+33)
 # SIGN CONFIRMED 2026-12-21 (ticket #2 field test): positive = export,
 # negative = import — a live probe read +6009 W during an owner-verified
 # ~6 kW export, and the meter total (36025) agreed at +6027 W.
+
+# --- Ticket #33 amended scope: derived grid energy (grid_energy.py) -------
+# Cumulative import/export totals integrate the field-verified 35139
+# above (the official energy registers are dead/wrong on this firmware).
+GRID_ENERGY_STORE_VERSION = 1  # bump on any persisted-shape change
+# A feed gap longer than this never accumulates (tier unavailable / HA
+# suspended): re-baseline instead of fabricating energy. Fast cadence is
+# ~2 s, so 60 s = 30 missed cycles — a real outage, not a hiccup.
+GRID_ENERGY_MAX_GAP_SECONDS = 60.0
+# Persisted at most this often (plus once on shutdown), so the 2 s
+# cadence never hammers the disk.
+GRID_ENERGY_SAVE_INTERVAL_SECONDS = 60.0
 
 # --- Slow tier (~10 s, independently configurable) -----------------------
 WORK_MODE_ADDRESS = 35187  # enum, observed 1 = on-grid
@@ -149,11 +157,8 @@ WORK_MODES = {
 # exact-address FC03 batches — blocks derived from the address
 # constants below so the read plan can never drift (ticket #2 pattern).
 
-# Rated power (Inverter device): RAW-ONLY. Official map: U16, no unit
-# printed; the parallel-system mirror (10438) declares U32 W "refer to
-# 35001" — the two sources contradict. Observed 16384, implausible as
-# W (likely flag/bitfield or another scale on this firmware).
-RATED_POWER_ADDRESS = 35001
+# Rated power (35001) REMOVED 2026-12-23 (owner decision): RAW-ONLY,
+# observed 16384 implausible as W, sources contradict — unresolved.
 
 # PV strings + MPPT powers (Inverter device), one contiguous block
 # 35103..35118: per-string V/I are U16 x0.1 (verified), MPPT powers
@@ -192,29 +197,27 @@ T_PHASE_POWER_ADDRESS = 35134  # S32 W, 2 regs
 PER_PHASE_BLOCK_ADDRESS = R_PHASE_VOLTAGE_ADDRESS  # 35121
 PER_PHASE_BLOCK_COUNT = (T_PHASE_POWER_ADDRESS + 2) - PER_PHASE_BLOCK_ADDRESS  # 15
 
-# Load powers (RAW-ONLY): official map says S32 W scale 1, but the
-# conventions contradicted the observed power balance. 35169 PROMOTED
-# 2026-12-22 (x1 W confirmed: tracks house load across discharge
-# 1239->1051 and charge 1024 states). 35171 stays raw-only (never
-# tracked load in any observed state; community-map label suspect).
-# One block 35169..35172.
+# Load powers: official map says S32 W scale 1, but the conventions
+# contradicted the observed power balance. 35169 PROMOTED 2026-12-22
+# (x1 W confirmed: tracks house load across discharge 1239->1051 and
+# charge 1024 states). 35171 "total load" REMOVED 2026-12-23 (owner
+# decision): never tracked load in any observed state — label suspect.
+# One block 35169..35170 (backup load S32 only).
 BACKUP_LOAD_POWER_ADDRESS = 35169  # S32 W, x1 CONFIRMED (promoted 2026-12-22)
-TOTAL_LOAD_POWER_ADDRESS = 35171  # S32 W raw-only (observed 137; never tracked load — label suspect)
 LOAD_BLOCK_ADDRESS = BACKUP_LOAD_POWER_ADDRESS  # 35169
-LOAD_BLOCK_COUNT = (TOTAL_LOAD_POWER_ADDRESS + 2) - LOAD_BLOCK_ADDRESS  # 4
+LOAD_BLOCK_COUNT = 2  # backup load S32 only (35171 total-load retired)
 
-# Meter detail (Meter device). Energy totals 36015/36017 are float32
-# (official map: "RO float, 2 regs"); ANOMALY: observed 0.0/0.0 and
-# NOT accumulating on 2026-12-21 — decode per the official type and
-# flag the anomaly in the entity description. Per-phase + total
-# power 36019..36026 are S32 W. One block 36015..36026.
-METER_ENERGY_SELL_ADDRESS = 36015  # float32 (observed 0.0, not accumulating)
-METER_ENERGY_BUY_ADDRESS = 36017  # float32 (observed 0.0, not accumulating)
+# Meter detail (Meter device). Energy totals 36015/36017 (float32) are
+# DEAD on this firmware — permanent 0.00, proven 2026-12-23 (#33: day-
+# sell read 25.6 kWh while the totals read zero) — and their entities
+# were RETIRED the same day. The block below is still read for the
+# per-phase + total powers (36019..36026, S32 W); 36015/36017 are
+# never decoded.
 METER_POWER_R_ADDRESS = 36019  # S32 W, 2 regs
 METER_POWER_S_ADDRESS = 36021  # S32 W, 2 regs
 METER_POWER_T_ADDRESS = 36023  # S32 W, 2 regs
 METER_POWER_TOTAL_ADDRESS = 36025  # S32 W, 2 regs (observed 0..79)
-METER_BLOCK_ADDRESS = METER_ENERGY_SELL_ADDRESS  # 36015
+METER_BLOCK_ADDRESS = 36015  # block start; 36015/36017 floats retired (#33)
 METER_BLOCK_COUNT = (METER_POWER_TOTAL_ADDRESS + 2) - METER_BLOCK_ADDRESS  # 12
 
 # Meter V/I (Meter device): U16 x0.1, one block 36052..36057 (R
@@ -228,22 +231,15 @@ METER_CURRENT_T_ADDRESS = 36057  # U16 x0.1 A
 METER_VI_BLOCK_ADDRESS = METER_VOLTAGE_R_ADDRESS  # 36052
 METER_VI_BLOCK_COUNT = METER_CURRENT_T_ADDRESS - METER_VI_BLOCK_ADDRESS + 1  # 6
 
-# BMS detail (Battery device). SOC (37007, existing constant) rides
-# the 37004..37008 block so one exact-address batch serves the whole
-# BMS status cluster; SOH is plain integer percent (observed 100).
-# Max currents 37004/37005 are RAW-ONLY (official map says U16 scale
-# 1 A; observed 471/489 is implausible as A, x0.1 -> 47.1/48.9 A is
-# plausible but unconfirmed).
-BMS_MAX_CHARGE_CURRENT_ADDRESS = 37004  # RAW-ONLY U16 (observed 471)
-BMS_MAX_DISCHARGE_CURRENT_ADDRESS = 37005  # RAW-ONLY U16 (observed 489)
+# BMS detail (Battery device). The block now starts at SOC (37007) so
+# one exact-address batch serves SOC + SOH; SOH is plain integer
+# percent (observed 100). Max currents 37004/37005 and rated capacity
+# 37076 REMOVED 2026-12-23 (owner decision): RAW-ONLY with implausible
+# official scales — not worth entities.
 BMS_SOH_ADDRESS = 37008  # U16 % (observed 100)
-BMS_BLOCK_ADDRESS = BMS_MAX_CHARGE_CURRENT_ADDRESS  # 37004
-BMS_BLOCK_COUNT = BMS_SOH_ADDRESS - BMS_BLOCK_ADDRESS + 1  # 5 (37004..37008)
+BMS_BLOCK_ADDRESS = SOC_ADDRESS  # 37007
+BMS_BLOCK_COUNT = BMS_SOH_ADDRESS - BMS_BLOCK_ADDRESS + 1  # 2 (37007..37008)
 
-# BMS rated capacity (RAW-ONLY): official map says U16 kWh scale 0.1;
-# observed 942 -> 94.2 kWh implausible, x0.01 -> 9.42 kWh plausible;
-# unresolved (45350 "Battery capacity Ah" holds the same 942).
-BMS_RATED_CAPACITY_ADDRESS = 37076  # RAW-ONLY U16 (observed 942)
 # BMS power (RAW-ONLY): official map says U32 W; observed raw words
 # FFFFF996 are implausible as U32 (4294965654) — the signed reading
 # (-1642 W) is plausible but the official type contradicts it.
@@ -279,12 +275,9 @@ EMS_POWER_SET_B_ADDRESS = 47512  # U16 W (observed 0)
 FAST_CHARGE_ENABLE_ADDRESS = 47545  # U16 enum ENABLED_DISABLED (observed 0)
 FAST_CHARGE_STOP_SOC_ADDRESS = 47546  # U16 % (observed 100)
 TOU_MASTER_SWITCH_ADDRESS = 47612  # U16 enum ON_OFF (observed 1 = On)
-# RAW-ONLY: official map says U16 "Ah" (range 25..2000, flash-saved);
-# observed 942 — the same value as 37076, which drifted 942 -> 9420
-# between morning and evening, and "Ah" is absurd for a ~9 kWh pack
-# (~365 kWh at the implied 387 V). Suspect mislabel, scale unresolved
-# (GLOSSARY raw-only rule; vault evening correction).
-BATTERY_CAPACITY_CONFIG_ADDRESS = 45350  # RAW-ONLY U16 (observed 942)
+# 45350 capacity-config REMOVED 2026-12-23 (owner decision): RAW-ONLY,
+# suspect 'Ah' mislabel (same 942 as retired 37076, drifted 942->9420,
+# "Ah" absurd for a ~9 kWh pack) — scale unresolved.
 BATTERY_MIN_SOC_CONFIG_ADDRESS = 45356  # U16 % (observed 5)
 
 # EMS power-mode enum (42000/47511) — mbmap rev 4 full table; the
@@ -394,70 +387,13 @@ SERVICE_SET_FAST_CHARGE = "set_fast_charge"
 MAX_GRID_CHARGE_POWER_ADDRESS = 47606  # RAW-ONLY (per-mille claimed, unconfirmed)
 PARALLEL_STRONG_CHARGE_ADDRESS = 47616  # RAW-ONLY (per-mille claimed, unconfirmed)
 
-# --- Undocumented diagnostic regions (ticket #5) --------------------------
-# The 2026-12-21 blind scan (~7,300 single-register FC03 probes) answered
-# in two regions absent from every official map: 48901-49014 (93 of 114
-# addresses answered) and 60001-60255 (255 of 255). A 9-snapshot
-# multi-sample capture (50 s apart) showed ~35 of the region addresses
-# MOVE between samples — the only live-behaving registers in either
-# region (likely SEMS-internal telemetry); everything else held static
-# (fixed config/constants or 0x0000/0xFFFF fill).
-#
-# Exposed subset: exactly those 35 moving addresses, read as contiguous
-# exact-address runs (no block walks, ADR-0002) on an isolated diagnostic
-# coordinator with its own failure budget, so firmware drift in
-# unverified regions can never blank core telemetry or SOC. The other
-# ~330 region addresses are deliberately NOT exposed: static during the
-# capture, so polling them adds nothing. See docs/registers.md.
-DIAGNOSTIC_REGION_48K = (48901, 49014)
-DIAGNOSTIC_REGION_60K = (60001, 60255)
-
-# (base_address, count) runs covering the 35 observed-moving addresses:
-#   48k: 48920-48925, 48928, 48930, 48933, 48936, 48939-48940, 48943,
-#        48946-48947, 48949, 48979-48983, 48985
-#   60k: 60072-60073, 60080, 60084, 60086, 60088, 60090, 60092, 60095,
-#        60103-60104, 60106, 60190
-# Every address in every run answered the field scan; runs never span an
-# unanswered gap (48961/48965-48978/49003-49008 are excluded).
-DIAGNOSTIC_READ_PLAN: tuple[tuple[int, int], ...] = (
-    (48920, 6),
-    (48928, 1),
-    (48930, 1),
-    (48933, 1),
-    (48936, 1),
-    (48939, 2),
-    (48943, 1),
-    (48946, 2),
-    (48949, 1),
-    (48979, 5),
-    (48985, 1),
-    (60072, 2),
-    (60080, 1),
-    (60084, 1),
-    (60086, 1),
-    (60088, 1),
-    (60090, 1),
-    (60092, 1),
-    (60095, 1),
-    (60103, 2),
-    (60106, 1),
-    (60190, 1),
-)
-
-# Addresses of every diagnostic register, in read-plan order (the sensor
-# platform derives one disabled-by-default diagnostic entity per address).
-DIAGNOSTIC_ADDRESSES: tuple[int, ...] = tuple(
-    base + offset for base, count in DIAGNOSTIC_READ_PLAN for offset in range(count)
-)
-
-# Undocumented-marker note carried by every diagnostic entity's runtime
-# attributes (strings.json disallows entity description keys; the entity
-# name also carries "(undocumented)").
-DIAGNOSTIC_UNDOCUMENTED_NOTE = (
-    "Undocumented: not in any official GoodWe map. Moved during the "
-    "2026-12-21 multi-sample scan (likely SEMS-internal telemetry); "
-    "raw U16 value, scale unknown — do not use in automations."
-)
+# --- Undocumented diagnostic regions (ticket #5): REMOVED 2026-12-23 -----
+# The diagnostic tier (35 undocumented-region addresses that moved during
+# the 2026-12-21 scan) was retired by owner decision: disabled-by-default,
+# raw-U16, undocumented, and polled every slow cycle for regions whose
+# meaning was never confirmed — wire traffic and registry noise with no
+# dashboard value. The 2026-12-21 blind-scan findings live on in
+# docs/registers.md; re-probe on demand if a region is ever investigated.
 
 # Scales
 BATTERY_CURRENT_SCALE = 0.1  # A per raw count (35181)

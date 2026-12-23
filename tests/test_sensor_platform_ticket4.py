@@ -8,8 +8,8 @@ Seam: the sensor platform under PHACC (HA-level), the same seam ticket
   and units; single-phase S/T entities exist and stay 0.
 - Raw-only entities are plain integers with NO device class / unit, carry
   `raw_only=True`, and expose uncertainty notes in runtime attributes.
-- Meter energy totals flag the not-accumulating anomaly and withhold
-  `state_class` until verified.
+- The meter energy totals were retired 2026-12-23 (#33 amended scope)
+  and replaced by DERIVED cumulative grid totals (grid_energy.py).
 - Slow-tier fail-safe makes only slow-tier entities unavailable while
   leaving the shared client and fast tier healthy.
 """
@@ -50,11 +50,7 @@ NEW_ENTITIES: list[tuple[str, str, str]] = [
     ("sensor.inverter_phase_t_current", "inverter", "phase_t_current"),
     ("sensor.inverter_phase_t_frequency", "inverter", "phase_t_frequency"),
     ("sensor.inverter_phase_t_power", "inverter", "phase_t_power"),
-    ("sensor.inverter_rated_power_raw", "inverter", "rated_power_raw"),
     ("sensor.inverter_load_backup_power", "inverter", "load_backup_power"),
-    ("sensor.inverter_load_total_power_raw", "inverter", "load_total_power_raw"),
-    ("sensor.meter_energy_sell", "meter", "energy_sell"),
-    ("sensor.meter_energy_buy", "meter", "energy_buy"),
     ("sensor.meter_power_r", "meter", "power_r"),
     ("sensor.meter_power_s", "meter", "power_s"),
     ("sensor.meter_power_t", "meter", "power_t"),
@@ -66,19 +62,8 @@ NEW_ENTITIES: list[tuple[str, str, str]] = [
     ("sensor.meter_current_s", "meter", "current_s"),
     ("sensor.meter_current_t", "meter", "current_t"),
     ("sensor.battery_state_of_health", "battery", "soh"),
-    ("sensor.battery_bms_max_charge_current_raw", "battery", "bms_max_charge_current_raw"),
-    ("sensor.battery_bms_max_discharge_current_raw", "battery", "bms_max_discharge_current_raw"),
-    ("sensor.battery_bms_rated_capacity_raw", "battery", "bms_rated_capacity_raw"),
     ("sensor.battery_bms_power", "battery", "bms_power"),
 ]
-
-RAW_ENTITY_IDS = (
-    "sensor.inverter_rated_power_raw",
-    "sensor.inverter_load_total_power_raw",
-    "sensor.battery_bms_max_charge_current_raw",
-    "sensor.battery_bms_max_discharge_current_raw",
-    "sensor.battery_bms_rated_capacity_raw",
-)
 
 ALL_NEW_ENTITY_IDS = sorted(eid for eid, _role, _key in NEW_ENTITIES)
 
@@ -111,15 +96,19 @@ class TestNewEntityShape:
             for e in ent_reg.entities.values()
             if e.config_entry_id == entry.entry_id
         )
-        # 8 original + 44 ticket #4 + 50 ticket #5 (15 config/status +
-        # 35 undocumented diagnostic; see test_sensor_platform_ticket5)
+        # 8 original + 37 ticket #4 + 14 ticket #5 config/status (the
+        # 35 undocumented diagnostic sensors + the capacity-config raw
+        # were removed 2026-12-23; see test_sensor_platform_ticket5)
         # + 4 ticket #16 (2 raw config + 2 configured TOU group summary
         # sensors; see test_tou_sensors) + 2 ticket #34 (PV energy
-        # day/total; see test_pv_energy_platform) + 30 ticket #36
-        # (expanded telemetry; see test_sensor_platform) + 11 tickets
-        # #39/#40 (energy counters + temperatures; see test_sensor_platform)
+        # day/total; see test_pv_energy_platform) + 23 ticket #36
+        # (expanded telemetry less the entities retired 2026-12-23
+        # under #33 amended scope + this removal pass) + 9 tickets
+        # #39/#40 (energy counters + temperatures less day-sell/day-buy,
+        # retired under #33) + 2 ticket #33 amended scope (DERIVED grid
+        # export/import totals; see test_grid_energy.py)
         assert len(entry_entities) == (
-            8 + len(ALL_NEW_ENTITY_IDS) + 50 + len(TOU_ENTITY_IDS) + 2 + 30 + 11
+            8 + len(ALL_NEW_ENTITY_IDS) + 14 + len(TOU_ENTITY_IDS) + 2 + 23 + 9 + 2
         )
         assert len(set(entry_entities)) == len(entry_entities)
 
@@ -162,15 +151,17 @@ class TestNewEntityValues:
         assert hass.states.get("sensor.meter_power_total").state == "79"
         assert float(hass.states.get("sensor.meter_voltage_r").state) == pytest.approx(244.0)
         assert float(hass.states.get("sensor.meter_current_r").state) == pytest.approx(1.1)
-        assert float(hass.states.get("sensor.meter_energy_sell").state) == 0.0
-        assert float(hass.states.get("sensor.meter_energy_buy").state) == 0.0
+        # 36015/36017 float totals retired 2026-12-23 (#33 amended scope).
+        assert hass.states.get("sensor.meter_energy_sell") is None
+        assert hass.states.get("sensor.meter_energy_buy") is None
 
     async def test_bms_values(self, hass, dongle):
         await setup_entry(hass, dongle)
         assert hass.states.get("sensor.battery_state_of_health").state == "100"
-        assert hass.states.get("sensor.battery_bms_max_charge_current_raw").state == "471"
-        assert hass.states.get("sensor.battery_bms_max_discharge_current_raw").state == "489"
-        assert hass.states.get("sensor.battery_bms_rated_capacity_raw").state == "942"
+        # Max currents / rated capacity retired 2026-12-23 (owner decision).
+        assert hass.states.get("sensor.battery_bms_max_charge_current_raw") is None
+        assert hass.states.get("sensor.battery_bms_max_discharge_current_raw") is None
+        assert hass.states.get("sensor.battery_bms_rated_capacity_raw") is None
         # Promoted 2026-12-22: 37080 decodes S32 W (fake seed FFFFF996 = -1642)
         assert hass.states.get("sensor.battery_bms_power").state == "-1642"
 
@@ -184,8 +175,8 @@ class TestNewEntityValues:
             ("sensor.battery_bms_power", "power", "W"),
             ("sensor.inverter_phase_r_frequency", "frequency", "Hz"),
             ("sensor.meter_power_total", "power", "W"),
-            ("sensor.meter_energy_sell", "energy", "kWh"),
-            ("sensor.meter_energy_buy", "energy", "kWh"),
+            ("sensor.meter_grid_export_total", "energy", "kWh"),
+            ("sensor.meter_grid_import_total", "energy", "kWh"),
             ("sensor.meter_voltage_r", "voltage", "V"),
             ("sensor.meter_current_r", "current", "A"),
         ]
@@ -194,27 +185,19 @@ class TestNewEntityValues:
             assert attrs["device_class"] == device_class, entity_id
             assert attrs["unit_of_measurement"] == unit, entity_id
 
-    async def test_energy_totals_withhold_state_class(self, hass, dongle):
-        """Unconfirmed meter energy totals stay out of Energy Dashboard / LTS."""
+    async def test_derived_grid_totals_are_energy_entities(self, hass, dongle):
+        """#33 amended scope: the DERIVED grid totals carry the energy
+        device class, kWh, and a total_increasing state class (the
+        source power 35139 is field-verified, unlike the retired
+        register-backed totals which withheld state_class).
+        """
         await setup_entry(hass, dongle)
-        for entity_id in ("sensor.meter_energy_sell", "sensor.meter_energy_buy"):
+        for entity_id in ("sensor.meter_grid_export_total", "sensor.meter_grid_import_total"):
             attrs = hass.states.get(entity_id).attributes
-            assert attrs["device_class"] == "energy"
-            assert attrs["unit_of_measurement"] == "kWh"
-            assert "state_class" not in attrs
-
-    async def test_raw_entities_have_no_device_class_or_unit(self, hass, dongle):
-        await setup_entry(hass, dongle)
-        for entity_id in RAW_ENTITY_IDS:
-            attrs = hass.states.get(entity_id).attributes
-            assert "device_class" not in attrs, entity_id
-            assert "unit_of_measurement" not in attrs, entity_id
-            assert attrs.get("raw_only") is True, entity_id
-
-    async def test_raw_values_are_raw_integers(self, hass, dongle):
-        await setup_entry(hass, dongle)
-        assert hass.states.get("sensor.inverter_rated_power_raw").state == "16384"
-        assert hass.states.get("sensor.inverter_load_total_power_raw").state == "137"
+            assert attrs["device_class"] == "energy", entity_id
+            assert attrs["unit_of_measurement"] == "kWh", entity_id
+            assert attrs["state_class"] == "total_increasing", entity_id
+            assert "register" not in attrs, entity_id
 
     async def test_promoted_entities_are_scaled_measurements(self, hass, dongle):
         """2026-12-22 promotions: backup load + BMS power are scaled W."""
@@ -231,26 +214,15 @@ class TestNewEntityValues:
             assert "raw_only" not in attrs, entity_id
 
 
-class TestRawOnlyAndAnomalyAttributes:
-    """Raw-only uncertainty and energy anomaly notes live in runtime attributes."""
+class TestDerivedGridTotalAttributes:
+    """Energy provenance notes live in runtime attributes."""
 
-    async def test_raw_attributes_document_uncertainty(self, hass, dongle):
+    async def test_derived_grid_totals_document_their_provenance(self, hass, dongle):
         await setup_entry(hass, dongle)
-        for entity_id in RAW_ENTITY_IDS:
-            attrs = hass.states.get(entity_id).attributes
-            assert attrs["raw_only"] is True, entity_id
-            note = attrs["note"].lower()
-            assert "raw" in note, entity_id
-            assert any(
-                word in note
-                for word in ("unconfirmed", "unresolved", "contradict", "implausible")
-            ), entity_id
-
-    async def test_energy_totals_flag_the_anomaly(self, hass, dongle):
-        await setup_entry(hass, dongle)
-        for entity_id in ("sensor.meter_energy_sell", "sensor.meter_energy_buy"):
+        for entity_id in ("sensor.meter_grid_export_total", "sensor.meter_grid_import_total"):
             note = hass.states.get(entity_id).attributes["note"].lower()
-            assert "anomaly" in note and "not accumulating" in note, entity_id
+            assert "derived" in note, entity_id
+            assert "35139" in note, entity_id
 
 
 class TestSlowTierFailSafeAtPlatformLevel:

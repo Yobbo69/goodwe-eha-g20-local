@@ -5,27 +5,21 @@ GoodWe dongle. No cloud, no SEMS API. See docs/adr/ for design decisions,
 docs/registers.md for the register map, and GLOSSARY.md for domain
 language.
 
-Three-tier polling (tickets #2, #4 and #5, configurable via the options
+Two-tier polling (tickets #2, #4 and #5, configurable via the options
 flow):
 - fast tier (~2 s default): second-scale-changing power-flow values —
   battery power/current/mode, PV power, inverter power, grid exchange;
 - slow tier (~10 s default): state of charge (SOC), inverter work mode,
-  the 44 ticket #4 telemetry entities (PV strings + MPPT powers,
-  per-phase V/I/freq/power, load powers raw-only, meter energy/power/V/I,
-  BMS SOH + raw-only detail), ticket #5 read-only config/status sensors,
-  and ticket #16 TOU slot-table read-back;
-- diagnostic tier (ticket #5, slow cadence): the 35 undocumented-region
-  addresses that moved during the 2026-12-21 multi-sample scan, exposed
-  as DIAGNOSTIC-category entities that are disabled by default (first
-  refresh is skipped on setup unless at least one diagnostic entity is
-  enabled).
+  the ticket #4 telemetry entities (PV strings + MPPT powers,
+  per-phase V/I/freq/power, backup load, meter energy/power/V/I,
+  BMS SOH + detail), ticket #5 read-only config/status sensors,
+  and ticket #16 TOU slot-table read-back.
 
 All tiers share ONE Modbus TCP client (single connection to the dongle;
 the client serializes reads). Fail-safe per tier: 3 consecutive read
 failures make that tier's entities unavailable and back off; only
 transport errors close the shared socket. Stale values are never served
-as fresh. The diagnostic tier's failure budget is isolated from the
-slow tier so undocumented-region drift never blanks core telemetry.
+as fresh.
 
 Read-only by default: no writable entities, no writes to the device. The
 opt-in control surface (ticket #15, ``enable_control`` via the reconfigure
@@ -53,7 +47,6 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
-    entity_registry as er,
 )
 from homeassistant.helpers.typing import ConfigType
 
@@ -77,7 +70,6 @@ from .coordinator import (
     DATA_KEY_FAST_CHARGE_ENABLE_RAW,
     DATA_KEY_FAST_CHARGE_STOP_SOC,
     DATA_KEY_TOU_SLOTS,
-    GoodWeDiagnosticCoordinator,
     GoodWeEhaConfigEntry,
     GoodWeEhaRuntimeData,
     GoodWeFastCoordinator,
@@ -89,6 +81,7 @@ from .fastcharge import (
     disable_fast_charge,
     enable_fast_charge,
 )
+from .grid_energy import GridEnergyIntegrator, grid_energy_store_key
 from .modbus import GoodWeModbusClient, GoodWeModbusError
 from .tou import type_byte_address
 from .watchdog import TouWatchdogBridge
@@ -121,20 +114,6 @@ def _platforms_for(entry: GoodWeEhaConfigEntry) -> list[Platform]:
 def _control_enabled(entry: GoodWeEhaConfigEntry) -> bool:
     """True when the entry opted into the control surface (default false)."""
     return bool(entry.data.get(CONF_ENABLE_CONTROL, False))
-
-
-def _has_enabled_diagnostic_entities(
-    hass: HomeAssistant, entry: GoodWeEhaConfigEntry
-) -> bool:
-    """True when at least one diagnostic entity is enabled for this entry."""
-    ent_reg = er.async_get(hass)
-    prefix = f"{entry.entry_id}-inverter-diag_"
-    return any(
-        reg_entry.config_entry_id == entry.entry_id
-        and reg_entry.unique_id.startswith(prefix)
-        and reg_entry.disabled_by is None
-        for reg_entry in ent_reg.entities.values()
-    )
 
 
 def _make_tou_notify(hass: HomeAssistant):
@@ -493,6 +472,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
             hass, slow, notify=_make_tou_notify(hass)
         )
     platforms = tuple(_platforms_for(entry))
+    # Ticket #33 amended scope: derived cumulative grid import/export.
+    # Restore BEFORE the first fast refresh so the first feed baselines
+    # onto the persisted totals (no integration across the restart gap).
+    grid_integrator = GridEnergyIntegrator(
+        hass, grid_energy_store_key(entry.entry_id)
+    )
+    await grid_integrator.async_restore()
     runtime = GoodWeEhaRuntimeData(
         client=client,
         fast=GoodWeFastCoordinator(
@@ -501,17 +487,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
             config_entry=entry,
             scan_interval=fast_interval,
             owns_client=False,
+            grid_integrator=grid_integrator,
         ),
         slow=slow,
-        diagnostic=GoodWeDiagnosticCoordinator(
-            hass,
-            client,
-            config_entry=entry,
-            scan_interval=slow_interval,
-            owns_client=False,
-        ),
         control=control,
         tou_bridge=tou_bridge,
+        grid_integrator=grid_integrator,
         loaded_platforms=platforms,
         inverter_device_id=inverter_device.id,
     )
@@ -546,25 +527,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
     except BaseException:
         await runtime.async_shutdown()
         raise
-
-    if _has_enabled_diagnostic_entities(hass, entry):
-        try:
-            # Same for the diagnostic tier (ticket #5): undocumented-region
-            # reads never gate setup. Skipped completely when all 35
-            # diagnostic entities are disabled so startup stays fast.
-            await runtime.diagnostic.async_config_entry_first_refresh()
-        except ConfigEntryNotReady:
-            _LOGGER.warning(
-                "diagnostic-tier first refresh failed; entities will populate "
-                "on the next poll"
-            )
-        except Exception:
-            _LOGGER.warning(
-                "diagnostic-tier first refresh failed unexpectedly", exc_info=True
-            )
-        except BaseException:
-            await runtime.async_shutdown()
-            raise
 
     if tou_bridge is not None:
         # Ticket #16: subscribe before platform setup so the baseline

@@ -147,7 +147,6 @@ async def test_unload_entry_shuts_down_coordinators_and_closes_client(hass, dong
     assert not hasattr(entry, "runtime_data")
     assert runtime.fast._shutdown_requested is True
     assert runtime.slow._shutdown_requested is True
-    assert runtime.diagnostic._shutdown_requested is True
     assert client.connected is False
 
 

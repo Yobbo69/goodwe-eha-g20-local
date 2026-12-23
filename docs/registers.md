@@ -13,7 +13,9 @@ Primary references:
 
 ## Fast Tier (`goodwe_eha_fast`, default `2 s`)
 
-Three FC03 batches per cycle: `35181 ×4`, `35137 ×4`, `35301 ×2`.
+Three FC03 batches per cycle: `35181 ×4`, `35137 ×4`, `35301 ×2`. Every
+successful cycle also feeds the decoded `35139` into the DERIVED grid-energy
+integrator (`grid_energy.py`, ticket #33 amended scope — see below).
 
 | Address | Regs | Official type / scale | Device | Entity ID | Observations & notes |
 |---:|---:|---|---|---|---|
@@ -21,20 +23,20 @@ Three FC03 batches per cycle: `35181 ×4`, `35137 ×4`, `35301 ×2`.
 | `35182` | 2 | `S32 W` | Battery | `sensor.battery_power` | Negative = charging, positive = discharging. Observed `-504..-713 W` charging. |
 | `35184` | 1 | `U16` enum | Battery | `sensor.battery_mode` | `0` none, `1` standby, `2` discharging, `3` charging. Unknown codes render `unknown (<code>)`. |
 | `35137` | 2 | `S32 W` | Inverter | `sensor.inverter_power` | Total inverter active power. Observed `1496..1719 W`. |
-| `35139` | 2 | `S32 W` | Meter | `sensor.meter_grid_exchange` | **Sign confirmed 2026-12-21 (ticket #2):** positive = export, negative = import (`+6009 W` during ~6 kW export, agreeing with meter total `36025` at `+6027 W`). Earlier observed `-128..+33 W`. |
+| `35139` | 2 | `S32 W` | Meter | `sensor.meter_grid_exchange` | **Sign confirmed 2026-12-21 (ticket #2):** positive = export, negative = import (`+6009 W` during ~6 kW export, agreeing with meter total `36025` at `+6027 W`). Earlier observed `-128..+33 W`. **This is the integration source for the derived cumulative grid totals** (`sensor.meter_grid_export_total` / `sensor.meter_grid_import_total`, ticket #33 amended scope). |
 | `35301` | 2 | `U32 W` | Inverter | `sensor.inverter_pv_power` | Total PV power. Observed `2435..2446 W`. |
 
 ---
 
 ## Slow Tier (`goodwe_eha_slow`, default `10 s`)
 
-Forty FC03 batches per cycle: telemetry — `35001 ×1`, `35103 ×16`, `35191 ×8`, `33006 ×2`, `35141 ×4`, `35180 ×1`, `35185 ×2`, `35345 ×4`, `35353 ×12`, `35365 ×1`, `35368 ×1`, `36001 ×1`, `36003 ×1`, `36010 ×4`, `36014 ×1`, `36033 ×2`, `36041 ×2`, `10476 ×4`, `35199 ×13`, `35174 ×3`, `35121 ×15`, `35169 ×4`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37004 ×5`, `37076 ×1`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45350 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`.
+Thirty-two FC03 batches per cycle: telemetry — `35103 ×16`, `35191 ×8`, `33006 ×2`, `35141 ×4`, `35180 ×1`, `35185 ×1`, `35345 ×4`, `35353 ×12`, `36010 ×4`, `36014 ×1`, `36033 ×2`, `36041 ×2`, `35199 ×13`, `35174 ×3`, `35121 ×15`, `35169 ×2`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37007 ×2`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`. (The `35001`, `35365`, `36001`, `10476`, `37076` and `45350` batches were retired 2026-12-23; `35185` shrank to `×1` and `35169` to `×2`; the BMS block re-anchored to `37007 ×2`.)
 
-### Inverter — Status & Rated Power
+### Inverter — Status
 
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
-| `35001` | 1 | `U16` (no unit printed) | `sensor.inverter_rated_power_raw` | **RAW-ONLY.** Official map prints no unit while parallel-system mirror `10438` declares `U32 W`. Observed `16384` (`0x4000`) constantly across morning and evening probes — likely bitfield/flag, implausible as W. |
+| `35001` | 1 | `U16` (no unit printed) | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.inverter_rated_power_raw` entity and its read were removed. Official map prints no unit while parallel-system mirror `10438` declares `U32 W`; observed `16384` (`0x4000`) constantly — likely bitfield/flag, implausible as W. |
 | `35187` | 1 | `U16` enum | `sensor.inverter_work_mode` | `0` wait, `1` on-grid, `2` off-grid, `3` fault, `4` flash (upgrade), `5` power-on self-check. Observed `1` (`on-grid`). Unknown codes render `unknown (<code>)`. |
 
 ### Inverter — PV Strings & MPPT Powers (`35103..35118`)
@@ -86,19 +88,19 @@ Deferred: `35328` extended warning bits (not probed this session).
 | `33006` | 2 | `U32 W` | `sensor.inverter_max_pv_power` | PV array sizing limit. Observed `20000`. |
 | `35141` | 2 | `S32 var` | `sensor.inverter_ac_reactive_power` | Total AC reactive power. Observed `-537 var`. |
 | `35143` | 2 | `S32 VA` | `sensor.inverter_ac_apparent_power` | Total AC apparent power. Observed `2541 VA`; cross-check √(S²−Q²) ≈ 2483 W ≈ live inverter power. |
-| `35185` | 1 | `U16` bitfield | `sensor.inverter_warning_code` | **RAW-ONLY.** Observed `0` (no warnings); the official bit table was not extracted — no guessed decoding. |
-| `35186` | 1 | `U16` | `sensor.inverter_safety_country` | **RAW-ONLY.** Observed `9`; country labels not confirmable from the primary source. |
+| `35185` | 1 | `U16` bitfield | `sensor.inverter_warning_code` | **RAW-ONLY.** Observed `0` (no warnings); the official bit table was not extracted — no guessed decoding. (The `35186` safety-country read that shared this batch was retired 2026-12-23 — see below.) |
+| `35186` | 1 | `U16` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.inverter_safety_country` entity and its read were removed. Observed `9`; country labels not confirmable from the primary source. |
 | `35197` | 2 | `U32 ×1 h` | `sensor.inverter_hour_total` | Accumulated running hours; reset via `45217` (do not touch). Observed `1156`, +1 h since the morning probe ✓. |
 | `35345..35348` | 1 each | `U16 ×0.1 A` | `sensor.inverter_mppt1..4_current` | MPPT total currents (not per-string). Observed `4.5/4.6/5.1/0.0 A`. |
 | `35353..35358` | 2 each | `S32 var` | `sensor.inverter_phase_r/s/t_reactive_power` | Per-phase reactive power. R `-537`; S/T `0` (single-phase install). |
 | `35359..35364` | 2 each | `S32 VA` | `sensor.inverter_phase_r/s/t_apparent_power` | Per-phase apparent power. R `2570`; S/T `0` (single-phase install). |
-| `35365` | 1 | `U16` | `sensor.inverter_iso_value_raw` | **RAW-ONLY.** Observed `7140`; the PDF's "SF 10, KΩ" would read 71 400 kΩ (implausible) — unit ambiguity unresolved. |
-| `35368` | 1 | `S16 ×0.1 °C` | `sensor.inverter_bms_temperature_raw` | **RAW-ONLY.** Observed `0`; scale unverified in field — firmware may not populate. |
-| `36001` | 1 | `U16` | `sensor.inverter_rssi_raw` | **RAW-ONLY.** Observed `0`; the LAN dongle has no WiFi radio. |
+| `35365` | 1 | `U16` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.inverter_iso_value_raw` entity and its read were removed. Observed `7140`; the PDF's "SF 10, KΩ" would read 71 400 kΩ (implausible) — unit ambiguity unresolved. |
+| `35368` | 1 | `S16 ×0.1 °C` | — | **RETIRED 2026-12-23** (#33 amended scope, owner decision): the `sensor.inverter_bms_temperature_raw` entity and its read were removed. Observed `0`; scale never verified in field. |
+| `36001` | 1 | `U16` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.inverter_rssi_raw` entity and its read were removed. Observed `0`; the LAN dongle has no WiFi radio. |
 | `35180` | 1 | `U16 ×0.1 V` | `sensor.battery_voltage` | Battery pack voltage. Observed `3823` → `382.3 V`. |
-| `10476` | 2 | `U32` | `sensor.battery_charge_allowance_raw` | **RAW-ONLY.** Observed `270` raw at SOC 49%; ×0.1 kWh vs Wh scales contradict; parallel-system mirrors, not field-validated. |
-| `10478` | 2 | `U32` | `sensor.battery_discharge_allowance_raw` | **RAW-ONLY.** Observed `25650` raw; same scale contradiction as `10476`. |
-| `36003` | 1 | `U16` enum | `sensor.meter_connect_status` | CT wiring check: `0` not checked, `1` connect correctly, `2` connect reverse (CT), `4` connect incorrectly; other bit patterns render `unknown (<code>)`. Observed `0`. |
+| `10476` | 2 | `U32` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.battery_charge_allowance_raw` entity and its read were removed. Observed `270` raw at SOC 49%; ×0.1 kWh vs Wh scales contradict; parallel-system mirrors, not field-validated. |
+| `10478` | 2 | `U32` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.battery_discharge_allowance_raw` entity and its read were removed. Observed `25650` raw; same scale contradiction as `10476`. |
+| `36003` | 1 | `U16` enum | — | **RETIRED 2026-12-23** (#33 amended scope, owner decision): the `sensor.meter_connect_status` entity and its read were removed. CT wiring check enum (`0` not checked, `1` correct, `2` reverse CT, `4` incorrect); observed `0`. |
 | `36010..36013` | 1 each | `S16 ×0.001` | `sensor.meter_power_factor_r/s/t/total` | Power factors. Observed `0.083/1.0/1.0/0.083` (S/T `1.0` = single-phase zero-fill, not meaningful). |
 | `36014` | 1 | `U16 ×0.01 Hz` | `sensor.meter_frequency` | Grid frequency at the meter. Observed `5001` → `50.01 Hz`. |
 | `36033` | 2 | `S32 var` | `sensor.meter_total_reactive_power` | Total meter reactive power. Observed `-540 var`. |
@@ -114,9 +116,9 @@ Field-probed read-only 2026-12-23, unit 247.
 
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
-| `35199` | 1 | `U16 ×0.1 kWh` | `sensor.meter_energy_day_sell` | Grid export today. Observed `256` → `25.6 kWh`. Midnight reset per official spec — not yet field-observed. |
+| `35199` | 1 | `U16 ×0.1 kWh` | — | **RETIRED 2026-12-23** (#33 amended scope): read `256` → `25.6 kWh` "grid export today" while the GoodWe app showed **0 kWh exported** and grid exchange never left single-digit watts — the register is wrong on this firmware (stale/mis-scaled mirror, like the dead float32 totals). The batch is still read for `35203..35211`; this address is never decoded. |
 | `35200..35201` | — | undocumented | — | Gaps inside the batch — read but **never decoded or exposed** (`35195..35196` precedent). Observed `0` / `727`. |
-| `35202` | 1 | `U16 ×0.1 kWh` | `sensor.meter_energy_day_buy` | Grid import today. Observed `38` → `3.8 kWh`. Same midnight-reset caveat. |
+| `35202` | 1 | `U16 ×0.1 kWh` | — | **RETIRED 2026-12-23** (#33 amended scope): read `38` → `3.8 kWh` "grid import today" vs the app's **1.10 kWh** — and the raw word never moved between probes while the day progressed. Wrong on this firmware; read but never decoded. |
 | `35203` | 2 | `U32 ×0.1 kWh` | `sensor.inverter_load_energy_total` | House load since installation, **excludes backup load**. Observed `0/13794` → `1379.4 kWh`. |
 | `35205` | 1 | `U16 ×0.1 kWh` | `sensor.inverter_load_energy_day` | Load today, excludes backup load. Observed `267` → `26.7 kWh` — cross-check ✓ (~1.4 kW house load × ~19 h). |
 | `35206` | 2 | `U32 ×0.1 kWh` | `sensor.battery_charge_energy_total` | Energy into the battery since installation. Observed `0/8989` → `898.9 kWh`. |
@@ -124,9 +126,14 @@ Field-probed read-only 2026-12-23, unit 247.
 | `35209` | 2 | `U32 ×0.1 kWh` | `sensor.battery_discharge_energy_total` | Energy out of the battery since installation. Observed `0/8727` → `872.7 kWh`; round-trip 872.7/898.9 ≈ 97% ✓ plausible LiFePO4. |
 | `35211` | 1 | `U16 ×0.1 kWh` | `sensor.battery_discharge_energy_day` | **Discharge today — the owner's original ask.** Observed `67` → `6.7 kWh`, consistent with SOC 95% (minimal discharge). |
 
-Integer registers are the live grid evidence: the float32 totals `36015/36017`
-are dead on this firmware (re-probe 2026-12-23 still `0.00` while day-sell read
-`25.6 kWh` — see ticket #33).
+Grid-energy verdict 2026-12-23 (#33 amended scope): **no register in this
+family is trustworthy for grid sell/buy on this firmware.** The float32
+totals `36015/36017` are dead (permanent `0.00`) and the day counters
+`35199/35202` contradict the GoodWe app (0 kWh exported / 1.10 kWh imported)
+and fail the energy balance by ~24 kWh. The remaining counters
+(`35203..35211`) balance-checked fine and stay exposed. Cumulative grid
+totals are DERIVED from the field-verified `35139` instead — see
+*Derived Grid Energy Totals* below.
 
 ### Inverter — Temperatures (`35174..35176`, ticket #40)
 
@@ -165,18 +172,50 @@ Single-phase installation: phase R carries live readings while S and T stay `0` 
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
 | `35169` | 2 | `S32 W` | `sensor.inverter_load_backup_power` | **PROMOTED 2026-12-22** (`×1 W`): tracks house load across discharge (1239 → 1051 W vs implied ~1.0–1.3 kW) and charge (steady 1024 W) states. Map label "backup load" may be a misnomer — 35171 "total load" never tracked anything. |
-| `35171` | 2 | `S32 W` | `sensor.inverter_load_total_power_raw` | **RAW-ONLY.** Morning probe saw `137`; evening discharge probes saw `-45 → -65 W`. Does not track total house load; meaning unknown. |
+| `35171` | 2 | `S32 W` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.inverter_load_total_power_raw` entity and its read were removed. Morning probe saw `137`; evening discharge probes saw `-45 → -65 W`. Does not track total house load; meaning unknown. |
 
 ### Meter — Energy Totals & Powers (`36015..36026`)
 
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
-| `36015` | 2 | `float32` (no unit printed) | `sensor.meter_energy_sell` | **Anomaly watch.** Observed `0.0` and not accumulating on 2026-12-21; unit assumed `kWh`. Non-finite IEEE-754 payloads (e.g. `0xFFFF_FFFF` → `NaN`) raise `GoodWeProtocolError`. **`state_class` withheld** until confirmed so unverified stats never enter Energy Dashboard / LTS. |
-| `36017` | 2 | `float32` (no unit printed) | `sensor.meter_energy_buy` | **Anomaly watch.** Same as `36015`. |
+| `36015` | 2 | `float32` (no unit printed) | — | **DEAD — entities RETIRED 2026-12-23** (#33 amended scope): permanent `0.00` across probes (2026-12-21 and 2026-12-23) while the app showed real grid flows. The float32 decode was removed with them; the block is still read for the powers below, never decoded as energy. |
+| `36017` | 2 | `float32` (no unit printed) | — | **DEAD — same as `36015`.** |
 | `36019` | 2 | `S32 W` | `sensor.meter_power_r` | Phase R active power. |
 | `36021` | 2 | `S32 W` | `sensor.meter_power_s` | Phase S active power (single-phase: `0`). |
 | `36023` | 2 | `S32 W` | `sensor.meter_power_t` | Phase T active power (single-phase: `0`). |
 | `36025` | 2 | `S32 W` | `sensor.meter_power_total` | Observed `0..79 W` morning; `+6027 W` during evening ~6 kW export (agrees with `35139`). |
+
+### Derived Grid Energy Totals (ticket #33 amended scope, 2026-12-23)
+
+No register on this firmware carries trustworthy cumulative grid
+import/export (see the verdicts above), so the two cumulative sensors are
+**derived** — they integrate the field-verified grid-exchange power `35139`
+every fast-tier cycle (~2 s) in `grid_energy.py`:
+
+| Entity ID | Source | Notes |
+|---|---|---|
+| `sensor.meter_grid_export_total` | `35139` > 0 | kWh, `total_increasing`; not register-backed (`register` attribute absent). |
+| `sensor.meter_grid_import_total` | `35139` < 0 | kWh, `total_increasing`; not register-backed. |
+
+Mechanics and honest caveats (baked into the entity notes and unit tests):
+
+- **Trapezoidal rule** at fast cadence; accuracy well under 1% for
+  household loads — not a revenue-grade meter.
+- **Counts only while HA runs.** The lifetime figures start at sensor
+  install and will never match the app's lifetime numbers.
+- **Restarts persist** the totals (HA `Store`, entry-scoped key); the
+  first feed after a restore only re-baselines — no integration across
+  the gap. A save is refused until a restore happened, so an unwired
+  integrator can never zero real totals.
+- **Gaps never fabricate energy:** a feed gap longer than 60 s
+  (tier unavailable, HA suspended) re-baselines, and a FAILED read cycle
+  re-baselines immediately — the power during an unreadable window is
+  unknown.
+- Sign convention per `35139`: positive = export, negative = import
+  (confirmed 2026-12-21).
+- **Kill criterion:** if the derived totals ever drift from observed
+  app behaviour beyond the trapezoidal-rule error, re-derive from
+  primary sources — do not patch the accumulator.
 
 ### Meter — Voltage & Current (`36052..36057`)
 
@@ -191,16 +230,16 @@ Decoded with `uint16_scaled`.
 | `36056` | 1 | `U16 ×0.1 A` | `sensor.meter_current_s` | Single-phase: `0`. |
 | `36057` | 1 | `U16 ×0.1 A` | `sensor.meter_current_t` | Single-phase: `0`. |
 
-### Battery / BMS (`37004..37008`, `37076`, `37080`)
+### Battery / BMS (`37007..37008`, `37080`)
 
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
-| `37004` | 1 | `U16 A` | `sensor.battery_bms_max_charge_current_raw` | **RAW-ONLY.** Observed `471`; implausible as A (`×0.1 → 47.1 A` plausible; promotion candidate awaiting charging-window confirmation). |
-| `37005` | 1 | `U16 A` | `sensor.battery_bms_max_discharge_current_raw` | **RAW-ONLY.** Observed `489`; implausible as A (`×0.1 → 48.9 A` plausible; promotion candidate awaiting charging-window confirmation). |
-| `37006` | 1 | reserved | *(not exposed)* | Read as part of `37004 ×5` block so SOC/SOH stay in one batch. |
+| `37004` | 1 | `U16 A` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.battery_bms_max_charge_current_raw` entity and its read were removed. Observed `471`; implausible as A (`×0.1 → 47.1 A` plausible). |
+| `37005` | 1 | `U16 A` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.battery_bms_max_discharge_current_raw` entity and its read were removed. Observed `489`; implausible as A (`×0.1 → 48.9 A` plausible). |
+| `37006` | 1 | reserved | *(not exposed)* | Not read — the BMS block re-anchored to `37007..37008` (SOC + SOH) on 2026-12-23. |
 | `37007` | 1 | `U16 %` | `sensor.battery_state_of_charge` | Validated `0..100 %`; out-of-range (e.g. `0xFFFF`) raises `GoodWeProtocolError`. Observed `49 %`, `92 %`, `96 %`. |
 | `37008` | 1 | `U16 %` | `sensor.battery_state_of_health` | Validated `0..100 %`; out-of-range raises `GoodWeProtocolError`. Observed `100 %`. |
-| `37076` | 1 | `U16 ×0.1 kWh` | `sensor.battery_bms_rated_capacity_raw` | **RAW-ONLY.** Likely mislabelled: GW9.0-BAT-D-G20 datasheet is `9.0 kWh` nominal / `8.7 kWh` usable, and reading drifted between morning (`942`) and evening (`9420`). |
+| `37076` | 1 | `U16 ×0.1 kWh` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.battery_bms_rated_capacity_raw` entity and its read were removed. Likely mislabelled: GW9.0-BAT-D-G20 datasheet is `9.0 kWh` nominal / `8.7 kWh` usable, and reading drifted between morning (`942`) and evening (`9420`). |
 | `37080` | 2 | `S32 W` (map says U32 — label wrong for semantics) | `sensor.battery_bms_power` | **PROMOTED 2026-12-22** (S32 W, negative = charge): discharge +7210 tracked `35182` (+7354) within ~2%; charge −672 tracked −509..−596 (two's complement). The U32 raw passthrough rendered charging as ~4.29 billion — the "huge number" owners saw. |
 
 ### Inverter — Config/Status (ticket #5, read-only)
@@ -251,22 +290,30 @@ Service `goodwe_eha.set_fast_charge` (ticket #30) accepts `enabled` (`bool`), op
 
 | Address | Regs | Official type | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
-| `45350` | 1 | Official `Ah` — suspect mislabel | `sensor.battery_capacity_config_raw` | **RAW-ONLY.** Same `942` as `37076`; raw drifted `942 → 9420` across the evening scan; `Ah` is implausible for a ~9 kWh pack (datasheet `9.0 kWh` nominal / `8.7 kWh` usable). Scale unresolved — raw-only rule. |
+| `45350` | 1 | Official `Ah` — suspect mislabel | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.battery_capacity_config_raw` entity and its read were removed. Same `942` as `37076`; raw drifted `942 → 9420` across the evening scan; `Ah` is implausible for a ~9 kWh pack (datasheet `9.0 kWh` nominal / `8.7 kWh` usable). Scale unresolved. |
 | `45356` | 1 | `U16 %` (min SOC config) | `sensor.battery_min_soc_config` | Observed `5` %. |
 
 ---
 
-## Diagnostic Tier (`goodwe_eha_diag`, ticket #5)
+## Diagnostic Tier — REMOVED 2026-12-23 (owner decision)
 
-Own coordinator (name `goodwe_eha_diag`) polling at the **slow-tier interval** (default `10 s`), with its **own failure budget** and its own serve-data slot. Undocumented-region drift can therefore never blank the fast/slow tiers or the config/status entities, and register-level exceptions never close the shared client.
+The diagnostic tier (`goodwe_eha_diag`, ticket #5) — 35 undocumented-region
+sensors, disabled by default — was removed entirely on 2026-12-23 at the
+owner's discretion: an empty tier polling nothing is dead weight, and
+probing those regions is a one-off read-only activity, not a permanent
+10 s poll. Gone with it: the `GoodWeDiagnosticCoordinator`, the
+`DIAGNOSTIC_READ_PLAN` / `DIAGNOSTIC_ADDRESSES` / `DIAGNOSTIC_REGION_*`
+constants in `const.py`, the 35 entity descriptions, the runtime field and
+setup wiring, and the `inverter_diag_*` translation keys.
 
-**Subset choice — why only 35 of the ~275 addresses.** The two undocumented regions (`48901–49014`, `60001–60255`) hold ~40 *moving* registers in the 2026-12-21 scan; the rest of the regions are dominated by addresses that held constant across all nine snapshots (a ~330-address static block). Exposing all 275 blindly would add wire traffic without information and bury the interesting ones. So the tier exposes **exactly the addresses that moved across the nine 2026-12-21 snapshots** (22 in `48901–49014`, 13 in `60001–60255`), read as contiguous exact-address FC03 runs. If the moving set changes in a later scan, `DIAGNOSTIC_ADDRESSES` in `const.py` is the single place to update.
-
-**Every entity is `EntityCategory.DIAGNOSTIC`, disabled by default, and named "Diagnostic {addr} (Undocumented)"** — raw `U16` value, no scale guessed (raw-only rule), note attribute marking the region undocumented and the 2026-12-21 movement (likely SEMS-internal telemetry). They must never appear in a default dashboard or automation until field-confirmed.
-
-| Region | Moving addresses (seeded sample) |
-|---|---|
-| `48901–49014` (22) | `48920` (860), `48921` (42), `48922` (3519), `48923` (38), `48924` (1101), `48925` (34), `48928` (3864), `48930` (2431), `48933` (97), `48936` (2426), `48939` (96), `48940` (2450), `48943` (70), `48946` (4), `48947` (3), `48949` (4166), `48979` (2165), `48980` (1611), `48981` (1501), `48982` (10000), `48983` (10000), `48985` (0) |
-| `60001–60255` (13) | `60072` (96), `60073` (96), `60080` (2426), `60084` (1546), `60086` (5000), `60088` (2099), `60090` (64307), `60092` (64537), `60095` (56392), `60103` (486), `60104` (504), `60106` (315), `60190` (0) |
-
-Seeds are placeholder samples from the scan; the values genuinely move (e.g. `48920` observed `822/886/825/824/860×2/823/899/859`, `48980` `1803/751/57024/57655/55537/1611/1501/1473/1334`). Entity IDs read `sensor.inverter_diagnostic_{addr}_undocumented` on the Inverter device.
+**Historical note (if this is ever revisited):** the two undocumented
+regions (`48901–49014`, `60001–60255`) held ~40 *moving* registers in the
+2026-12-21 nine-snapshot scan — 22 moving addresses in `48901–49014` and
+13 in `60001–60255` (the exact seeded samples live in this file's git
+history). The rest of each region was dominated by addresses that held
+constant across all nine snapshots (a ~330-address static block), so
+exposing all ~275 blindly would add wire traffic without information.
+Those moving registers were likely SEMS-internal telemetry with no scale
+ever field-confirmed. A future re-add should start from a fresh read-only
+scan and the owner's explicit go-ahead — do not resurrect a permanent
+tier for unconfirmed internals.

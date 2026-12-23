@@ -25,7 +25,7 @@ from custom_components.goodwe_eha.sensor import GoodWeSensorEntity
 
 from .helpers import BATTERY_MODEL, INVERTER_MODEL, json_loads_strings, setup_entry
 from .test_sensor_platform_ticket4 import ALL_NEW_ENTITY_IDS
-from .test_sensor_platform_ticket5 import CONFIG_ENTITY_IDS, DIAGNOSTIC_ENTITY_IDS
+from .test_sensor_platform_ticket5 import CONFIG_ENTITY_IDS
 from .test_tou_sensors import TOU_ENTITY_IDS
 
 # Entity ids established by the ticket #2 naming convention.
@@ -50,8 +50,10 @@ ALL_ENTITY_IDS = [
     "sensor.battery_charge_energy_day",
     "sensor.battery_discharge_energy_total",
     "sensor.battery_discharge_energy_day",
-    "sensor.meter_energy_day_sell",
-    "sensor.meter_energy_day_buy",
+    # Ticket #33 amended scope (2026-12-23): day-sell/day-buy retired
+    # (wrong vs the GoodWe app); derived cumulative totals added.
+    "sensor.meter_grid_export_total",
+    "sensor.meter_grid_import_total",
     # Ticket #36 (T15): expanded read-only telemetry (probe 2026-12-23)
     "sensor.inverter_max_pv_power",
     "sensor.inverter_ac_reactive_power",
@@ -68,14 +70,7 @@ ALL_ENTITY_IDS = [
     "sensor.inverter_phase_s_apparent_power",
     "sensor.inverter_phase_t_apparent_power",
     "sensor.inverter_warning_code",
-    "sensor.inverter_safety_country",
-    "sensor.inverter_iso_value_raw",
-    "sensor.inverter_bms_temperature_raw",
-    "sensor.inverter_rssi_raw",
     "sensor.battery_voltage",
-    "sensor.battery_charge_allowance_raw",
-    "sensor.battery_discharge_allowance_raw",
-    "sensor.meter_connect_status",
     "sensor.meter_power_factor_r",
     "sensor.meter_power_factor_s",
     "sensor.meter_power_factor_t",
@@ -96,7 +91,6 @@ ALL_ENTITY_IDS = [
     GRID_EXCHANGE_ENTITY_ID,
     *ALL_NEW_ENTITY_IDS,
     *CONFIG_ENTITY_IDS,
-    *DIAGNOSTIC_ENTITY_IDS,
     *TOU_ENTITY_IDS,
 ]
 

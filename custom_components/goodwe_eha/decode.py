@@ -10,9 +10,6 @@ unit-testable without HA or a Modbus transport.
 
 from __future__ import annotations
 
-import math
-import struct
-
 _UINT16_MAX = 0xFFFF
 
 
@@ -120,22 +117,10 @@ def uint32_scaled(registers: list[int], scale: float) -> float:
     return uint32(registers) * scale
 
 
-def float32(registers: list[int]) -> float:
-    """Decode an IEEE-754 binary32 value from two registers, high word first.
-
-    Meter energy totals (36015 sell / 36017 buy) are declared float in
-    the official GoodWe EMS map ("Energy-Total-Sell/Buy", RO float, 2
-    registers). Big-endian word order is the protocol's universal rule
-    ("Integer/Long/Floating: from high bit to low bits"). Non-finite
-    payloads (e.g. the 0xFFFF_FFFF fill sentinel -> NaN) raise ValueError
-    so Home Assistant's numeric state validator is never tripped.
-    """
-    _check_words(registers, 2)
-    raw = (registers[0] << 16) | registers[1]
-    value = struct.unpack(">f", raw.to_bytes(4, "big"))[0]
-    if not math.isfinite(value):
-        raise ValueError(f"non-finite float32 payload: 0x{raw:08X} ({value})")
-    return value
+# float32 (the meter energy totals 36015/36017 decode) was REMOVED
+# 2026-12-23 (#33 amended scope): those registers are permanently 0.00
+# on this firmware — dead, not merely unverified — and their entities
+# were retired the same day. Nothing decodes float anymore.
 
 
 def raw_value(registers: list[int], signed: bool = False) -> int:

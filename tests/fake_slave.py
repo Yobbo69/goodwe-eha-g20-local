@@ -92,9 +92,9 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     35363: 0x0000,  # phase T apparent power 0 (single-phase install)
     35364: 0x0000,  # phase T apparent power 0
     35365: 7140,  # ISO insulation RAW (unit ambiguity unresolved)
-    35368: 0,  # BMS temperature RAW (reads 0, scale unverified)
+    # 35368 BMS temperature + 36003 connect-status reads retired
+    # 2026-12-23 (#33 amended scope): seeds removed with the reads.
     36001: 0,  # RSSI RAW (LAN dongle has no WiFi radio)
-    36003: 0,  # meter connect status (0 = not checked)
     36010: 83,  # meter power factor R 0.083 (int16 x0.001)
     36011: 1000,  # meter power factor S 1.0 (single-phase zero-fill)
     36012: 1000,  # meter power factor T 1.0 (single-phase zero-fill)
@@ -109,10 +109,14 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     10478: 0x0000,  # battery discharge allowance RAW 25650, high word
     10479: 25650,  # battery discharge allowance RAW 25650, low word
     # --- Ticket #39 (T16): energy-counter family, field probe 2026-12-23 ---
-    35199: 256,  # energy day-sell 25.6 kWh (U16 x0.1)
+    # 35199/35202 day-sell/day-buy RETIRED 2026-12-23 (#33 amended
+    # scope): values disagree with the GoodWe app and fail the
+    # energy balance; the batch is still read for 35203..35211 and
+    # these seeds keep the read honest, but they are never decoded.
+    35199: 256,
     35200: 0,  # undocumented gap in the 35199 x13 batch (read, never decoded)
     35201: 727,  # undocumented gap in the 35199 x13 batch (read, never decoded)
-    35202: 38,  # energy day-buy 3.8 kWh
+    35202: 38,
     35203: 0x0000,  # load total 1379.4 kWh, high word (U32 x0.1)
     35204: 13794,  # load total 1379.4 kWh, low word (0x35E2)
     35205: 267,  # load day 26.7 kWh
@@ -128,7 +132,8 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     35176: 423,  # heatsink temperature 42.3 C
     35137: 0x0000,  # inverter power 1496 W, high word (int32)
     35138: 0x05D8,  # inverter power 1496 W, low word
-    35139: 0x0000,  # grid exchange +33 W, high word (int32; sign pending)
+    # sign CONFIRMED 2026-12-21: +33 W = exporting (35139 positive).
+    35139: 0x0000,  # grid exchange +33 W, high word (int32)
     35140: 0x0021,  # grid exchange +33 W, low word
     47612: 1,  # TOU mode enable
     # --- Ticket #4 slow-tier telemetry (field-verified 2026-12-21) ---
@@ -168,9 +173,12 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     35170: 0x037B,  # PROMOTED x1 W 2026-12-22 on 1239/1051/1024 W evidence), high word
     35171: 0x0000,  # total load power RAW 137, high word
     35172: 0x0089,  # total load power RAW 137, low word
-    36015: 0x0000,  # energy sell 0.0, high word (float32; ANOMALY:
-    36016: 0x0000,  # observed 0.0 and NOT accumulating 2026-12-21)
-    36017: 0x0000,  # energy buy 0.0, high word (float32; same anomaly)
+    # 36015/36017 float32 energy totals DEAD on this firmware (permanent
+    # 0.00) — decode retired 2026-12-23 (#33); seeds stay only so
+    # the still-read meter block answers without EXC2.
+    36015: 0x0000,
+    36016: 0x0000,
+    36017: 0x0000,
     36018: 0x0000,
     36019: 0x0000,  # meter power R 0 W, high word (int32; no morning
     36020: 0x0000,  # observation recorded for R power — placeholder 0)
