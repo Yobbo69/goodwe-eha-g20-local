@@ -39,6 +39,9 @@ WORK_MODE_ENTITY_ID = "sensor.inverter_work_mode"
 GRID_EXCHANGE_ENTITY_ID = "sensor.meter_grid_exchange"
 
 ALL_ENTITY_IDS = [
+    # Ticket #34: PV energy counters (35191/35193)
+    "sensor.inverter_pv_energy_total",
+    "sensor.inverter_pv_energy_day",
     SOC_ENTITY_ID,
     BATTERY_POWER_ENTITY_ID,
     BATTERY_CURRENT_ENTITY_ID,

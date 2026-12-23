@@ -114,9 +114,10 @@ class TestNewEntityShape:
         # 8 original + 44 ticket #4 + 50 ticket #5 (15 config/status +
         # 35 undocumented diagnostic; see test_sensor_platform_ticket5)
         # + 4 ticket #16 (2 raw config + 2 configured TOU group summary
-        # sensors; see test_tou_sensors).
+        # sensors; see test_tou_sensors) + 2 ticket #34 (PV energy
+        # day/total; see test_pv_energy_platform).
         assert len(entry_entities) == (
-            8 + len(ALL_NEW_ENTITY_IDS) + 50 + len(TOU_ENTITY_IDS)
+            8 + len(ALL_NEW_ENTITY_IDS) + 50 + len(TOU_ENTITY_IDS) + 2
         )
         assert len(set(entry_entities)) == len(entry_entities)
 

@@ -59,6 +59,13 @@ BATTERY_MODES = {0: "none", 1: "standby", 2: "discharging", 3: "charging"}
 
 # Inverter + meter device (fast tier).
 PV_POWER_ADDRESS = 35301  # uint32 W (observed 2435..2446)
+
+# Ticket #34: PV energy counters — official map 'Modbus Protocol
+# Hybrid' V1.2 rows 70/71: 35191 PV Energy-Total, 35193 PV Energy-Day;
+# U32 x0.1 kWh. Field-verified 2026-12-23 (raw 21995 -> 2199.5 kWh;
+# raw 410 -> 41.0 kWh, cross-checked against the owner's app figure).
+PV_ENERGY_BLOCK_ADDRESS = 35191
+PV_ENERGY_BLOCK_COUNT = 4  # E-Total pair + E-Day pair
 INVERTER_POWER_ADDRESS = 35137  # int32 W (observed 1496..1719)
 GRID_EXCHANGE_ADDRESS = 35139  # int32 W (observed -128..+33)
 # SIGN CONFIRMED 2026-12-21 (ticket #2 field test): positive = export,
@@ -400,6 +407,7 @@ BATTERY_CURRENT_SCALE = 0.1  # A per raw count (35181)
 VOLTAGE_SCALE = 0.1  # V per raw count (PV/phase/meter voltages)
 CURRENT_SCALE = 0.1  # A per raw count (PV/phase/meter currents)
 FREQUENCY_SCALE = 0.01  # Hz per raw count (phase frequencies)
+PV_ENERGY_SCALE = 0.1  # kWh per raw count (35191/35193, U32)
 
 # Fail-safe: after MAX_CONSECUTIVE_FAILURES consecutive read failures the
 # sensor goes unavailable and the client reconnects with backoff. Stale

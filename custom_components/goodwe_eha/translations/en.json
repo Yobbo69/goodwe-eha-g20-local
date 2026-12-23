@@ -58,6 +58,12 @@
       "inverter_pv_power": {
         "name": "PV Power"
       },
+      "inverter_pv_energy_total": {
+        "name": "PV Energy Total"
+      },
+      "inverter_pv_energy_day": {
+        "name": "PV Energy Day"
+      },
       "inverter_power": {
         "name": "Power"
       },

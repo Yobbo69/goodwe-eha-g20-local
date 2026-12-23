@@ -121,6 +121,8 @@ from .const import (
     PV4_VOLTAGE_ADDRESS,
     PV_BLOCK_ADDRESS,
     PV_BLOCK_COUNT,
+    PV_ENERGY_BLOCK_ADDRESS,
+    PV_ENERGY_BLOCK_COUNT,
     PV_POWER_ADDRESS,
     RATED_POWER_ADDRESS,
     R_PHASE_CURRENT_ADDRESS,
@@ -147,6 +149,7 @@ from .const import (
     T_PHASE_FREQUENCY_ADDRESS,
     T_PHASE_POWER_ADDRESS,
     T_PHASE_VOLTAGE_ADDRESS,
+    PV_ENERGY_SCALE,
     VOLTAGE_SCALE,
     WORK_MODES,
     WORK_MODE_ADDRESS,
@@ -163,6 +166,7 @@ from .decode import (
     uint16,
     uint16_scaled,
     uint32,
+    uint32_scaled,
 )
 from .modbus import (
     GoodWeModbusClient,
@@ -184,6 +188,9 @@ DATA_KEY_BATTERY_POWER = "battery_power"
 DATA_KEY_BATTERY_CURRENT = "battery_current"
 DATA_KEY_BATTERY_MODE = "battery_mode"
 DATA_KEY_PV_POWER = "pv_power"
+# Ticket #34: PV energy counters (35191 E-Total / 35193 E-Day, U32 x0.1 kWh)
+DATA_KEY_PV_ENERGY_TOTAL = "pv_energy_total"
+DATA_KEY_PV_ENERGY_DAY = "pv_energy_day"
 DATA_KEY_INVERTER_POWER = "inverter_power"
 DATA_KEY_GRID_EXCHANGE = "grid_exchange"
 DATA_KEY_SOC = "soc"
@@ -515,6 +522,9 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         pv = await self._client.read_holding_registers(
             PV_BLOCK_ADDRESS, PV_BLOCK_COUNT
         )
+        pv_energy = await self._client.read_holding_registers(
+            PV_ENERGY_BLOCK_ADDRESS, PV_ENERGY_BLOCK_COUNT
+        )
         phase = await self._client.read_holding_registers(
             PER_PHASE_BLOCK_ADDRESS, PER_PHASE_BLOCK_COUNT
         )
@@ -625,6 +635,18 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
                 pv_at(PV4_CURRENT_ADDRESS), CURRENT_SCALE
             ),
             DATA_KEY_MPPT4_POWER: uint32(pv_at(MPPT4_POWER_ADDRESS, 2)),
+        }
+
+        # Ticket #34: PV energy block 35191..35194 — E-Total pair,
+        # E-Day pair; U32 x0.1 kWh (official map V1.2, field probe
+        # 2026-12-23).
+        pv_energy_data = {
+            DATA_KEY_PV_ENERGY_TOTAL: uint32_scaled(
+                pv_energy[0:2], PV_ENERGY_SCALE
+            ),
+            DATA_KEY_PV_ENERGY_DAY: uint32_scaled(
+                pv_energy[2:4], PV_ENERGY_SCALE
+            ),
         }
 
         # Per-phase block 35121..35135: V/I U16 x0.1, freq U16 x0.01,
@@ -751,6 +773,7 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         return {
             DATA_KEY_RATED_POWER_RAW: raw_value(rated),
             **pv_data,
+            **pv_energy_data,
             **phase_data,
             # PROMOTED 2026-12-22: x1 W confirmed by two-state field
             # evidence (tracks house load in discharge and charge states).
