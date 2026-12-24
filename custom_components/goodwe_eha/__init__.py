@@ -8,12 +8,13 @@ language.
 Two-tier polling (tickets #2, #4 and #5, configurable via the options
 flow):
 - fast tier (~2 s default): second-scale-changing power-flow values —
-  battery power/current/mode, PV power, inverter power, grid exchange;
+  battery power, PV power, grid exchange, house load;
 - slow tier (~10 s default): state of charge (SOC), inverter work mode,
-  the ticket #4 telemetry entities (PV strings + MPPT powers,
-  per-phase V/I/freq/power, house load, meter energy/power/V/I,
-  BMS SOH + detail), ticket #5 read-only config/status sensors,
-  and ticket #16 TOU slot-table read-back.
+  battery current/mode + inverter power (re-tiered from fast
+  2026-12-24), the ticket #4 telemetry entities (PV strings + MPPT
+  powers, per-phase V/I/freq/power, meter energy/power/V/I, BMS SOH +
+  detail), ticket #5 read-only config/status sensors, ticket #16 TOU
+  slot-table read-back, and the DERIVED cumulative grid totals.
 
 All tiers share ONE Modbus TCP client (single connection to the dongle;
 the client serializes reads). Fail-safe per tier: 3 consecutive read
@@ -453,12 +454,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
     # Control surface (ticket #15): spawned only under the opt-in.
     control: ControlWritePath | None = None
     tou_bridge: TouWatchdogBridge | None = None
+    # Ticket #33 amended scope: derived cumulative grid import/export.
+    # Restore BEFORE the first refresh so the first feed baselines onto
+    # the persisted totals (no integration across the restart gap).
+    grid_integrator = GridEnergyIntegrator(
+        hass, grid_energy_store_key(entry.entry_id)
+    )
+    await grid_integrator.async_restore()
     slow = GoodWeSlowCoordinator(
         hass,
         client,
         config_entry=entry,
         scan_interval=slow_interval,
         owns_client=False,
+        grid_integrator=grid_integrator,
     )
     if _control_enabled(entry):
         control = ControlWritePath(
@@ -472,13 +481,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodWeEhaConfigEntry) ->
             hass, slow, notify=_make_tou_notify(hass)
         )
     platforms = tuple(_platforms_for(entry))
-    # Ticket #33 amended scope: derived cumulative grid import/export.
-    # Restore BEFORE the first fast refresh so the first feed baselines
-    # onto the persisted totals (no integration across the restart gap).
-    grid_integrator = GridEnergyIntegrator(
-        hass, grid_energy_store_key(entry.entry_id)
-    )
-    await grid_integrator.async_restore()
     runtime = GoodWeEhaRuntimeData(
         client=client,
         fast=GoodWeFastCoordinator(
