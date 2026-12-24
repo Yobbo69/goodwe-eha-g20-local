@@ -75,7 +75,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import (
     AC_APPARENT_POWER_ADDRESS,
     AC_REACTIVE_POWER_ADDRESS,
-    BACKUP_LOAD_POWER_ADDRESS,
+    HOUSE_LOAD_POWER_ADDRESS,
     BATTERY1_VOLTAGE_ADDRESS,
     BATTERY_CURRENT_ADDRESS,
     BATTERY_MIN_SOC_CONFIG_ADDRESS,
@@ -202,7 +202,7 @@ from .coordinator import (
     DATA_KEY_INVERTER_REACTIVE_POWER_R,
     DATA_KEY_INVERTER_REACTIVE_POWER_S,
     DATA_KEY_INVERTER_REACTIVE_POWER_T,
-    DATA_KEY_LOAD_BACKUP_POWER,
+    DATA_KEY_HOUSE_LOAD,
     DATA_KEY_LOAD_ENERGY_DAY,
     DATA_KEY_LOAD_ENERGY_TOTAL,
     DATA_KEY_MAX_GRID_CHARGE_POWER_RAW,
@@ -937,20 +937,21 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
     *_mppt_power_descriptions(),
     *(desc for ph in ("r", "s", "t") for desc in _phase_descriptions(ph)),
     GoodWeSensorEntityDescription(
-        key="load_backup_power",
-        translation_key="inverter_load_backup_power",
+        key="house_load",
+        translation_key="inverter_house_load",
         tier="slow",
         role="inverter",
-        data_key=DATA_KEY_LOAD_BACKUP_POWER,
-        register=BACKUP_LOAD_POWER_ADDRESS,
+        data_key=DATA_KEY_HOUSE_LOAD,
+        register=HOUSE_LOAD_POWER_ADDRESS,
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.WATT,
         state_class=SensorStateClass.MEASUREMENT,
         note=(
-            "Promoted from raw-only 2026-12-22: x1 W confirmed by "
-            "two-state field evidence (tracks house load in discharge "
-            "and charge states). The map label 'backup load' may be a "
-            "misnomer — 35171 'total load' never tracked anything."
+            "Renamed from 'Load Backup Power' 2026-12-24: the official "
+            "map's 'backup load' label is a misnomer — x1 W field "
+            "evidence (tracks house load in discharge and charge states) "
+            "confirms this is the house load. 35171 'total load' never "
+            "tracked anything."
         ),
     ),
     # --- Inverter config/status (ticket #5, read-only, slow tier) --------

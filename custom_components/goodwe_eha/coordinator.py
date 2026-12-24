@@ -37,7 +37,7 @@ from homeassistant.helpers.update_coordinator import (
 
 from .control import ControlWritePath
 from .const import (
-    BACKUP_LOAD_POWER_ADDRESS,
+    HOUSE_LOAD_POWER_ADDRESS,
     BATTERY_BLOCK_ADDRESS,
     BATTERY_BLOCK_COUNT,
     BATTERY_CURRENT_ADDRESS,
@@ -279,7 +279,7 @@ DATA_KEY_PER_PHASE_VOLTAGE_T = "phase_t_voltage"
 DATA_KEY_PER_PHASE_CURRENT_T = "phase_t_current"
 DATA_KEY_PER_PHASE_FREQUENCY_T = "phase_t_frequency"
 DATA_KEY_PER_PHASE_POWER_T = "phase_t_power"
-DATA_KEY_LOAD_BACKUP_POWER = "load_backup_power"
+DATA_KEY_HOUSE_LOAD = "house_load"
 DATA_KEY_METER_POWER_R = "meter_power_r"
 DATA_KEY_METER_POWER_S = "meter_power_s"
 DATA_KEY_METER_POWER_T = "meter_power_t"
@@ -547,7 +547,7 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
       * 35103 x16  — PV block: PV1-4 V/I (x0.1), MPPT1-4 power (uint32 W)
       * 35121 x15  — per-phase block: R/S/T V (x0.1), I (x0.1),
                      freq (x0.01), power (int32 W)
-      * 35169 x2   — backup load power (S32 W, promoted)
+      * 35169 x2   — house load power (S32 W, promoted)
       * 35187 x1   — inverter work mode (enum)
       * 36015 x12  — meter block: power R/S/T/total (int32 W); the
                      float32 energy totals 36015/36017 are dead on this
@@ -917,9 +917,9 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
                 phase[p_off : p_off + 2]
             )
 
-        # Load block 35169..35170: 35169 backup load promoted (S32 W,
+        # Load block 35169..35170: 35169 house load promoted (S32 W,
         # x1 confirmed); 35171 total-load retired 2026-12-23.
-        backup_off = off(BACKUP_LOAD_POWER_ADDRESS, LOAD_BLOCK_ADDRESS)
+        house_off = off(HOUSE_LOAD_POWER_ADDRESS, LOAD_BLOCK_ADDRESS)
 
         # Meter block 36015..36026: the float32 energy totals
         # (36015/36017) are DEAD on this firmware (permanent 0.00 —
@@ -990,8 +990,8 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             **phase_data,
             # PROMOTED 2026-12-22: x1 W confirmed by two-state field
             # evidence (tracks house load in discharge and charge states).
-            DATA_KEY_LOAD_BACKUP_POWER: int32_signed(
-                load[backup_off : backup_off + 2]
+            DATA_KEY_HOUSE_LOAD: int32_signed(
+                load[house_off : house_off + 2]
             ),
             DATA_KEY_SOC: soc,
             DATA_KEY_WORK_MODE: enum_label(mode[0], WORK_MODES),

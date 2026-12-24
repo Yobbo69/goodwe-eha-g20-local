@@ -93,7 +93,7 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_INVERTER_REACTIVE_POWER_R,
     DATA_KEY_INVERTER_REACTIVE_POWER_S,
     DATA_KEY_INVERTER_REACTIVE_POWER_T,
-    DATA_KEY_LOAD_BACKUP_POWER,
+    DATA_KEY_HOUSE_LOAD,
     DATA_KEY_LOAD_ENERGY_DAY,
     DATA_KEY_LOAD_ENERGY_TOTAL,
     DATA_KEY_MAX_PV_POWER,
@@ -169,7 +169,7 @@ EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, ENERGY_COUNTER_BLOCK_ADDRESS, ENERGY_COUNTER_BLOCK_COUNT),  # 35199 x13
     (DEFAULT_UNIT_ID, INVERTER_TEMP_BLOCK_ADDRESS, INVERTER_TEMP_BLOCK_COUNT),  # 35174 x3
     (DEFAULT_UNIT_ID, PER_PHASE_BLOCK_ADDRESS, PER_PHASE_BLOCK_COUNT),  # 35121 x15
-    (DEFAULT_UNIT_ID, LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT),  # 35169 x2 backup load
+    (DEFAULT_UNIT_ID, LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT),  # 35169 x2 house load
     (DEFAULT_UNIT_ID, WORK_MODE_ADDRESS, 1),  # 35187 unchanged
     (DEFAULT_UNIT_ID, METER_BLOCK_ADDRESS, METER_BLOCK_COUNT),  # 36015 x12
     (DEFAULT_UNIT_ID, METER_VI_BLOCK_ADDRESS, METER_VI_BLOCK_COUNT),  # 36052 x6
@@ -415,7 +415,7 @@ class TestSlowTierDecodes:
             await coord.async_config_entry_first_refresh()
             data = coord.data
             # Promoted 2026-12-22: 35169 decodes as scaled S32 W.
-            assert data[DATA_KEY_LOAD_BACKUP_POWER] == 891
+            assert data[DATA_KEY_HOUSE_LOAD] == 891
             # 35171 total load retired 2026-12-23 (owner decision).
             assert "load_total_power_raw" not in data
         finally:

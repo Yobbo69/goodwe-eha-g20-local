@@ -211,10 +211,10 @@ PER_PHASE_BLOCK_COUNT = (T_PHASE_POWER_ADDRESS + 2) - PER_PHASE_BLOCK_ADDRESS  #
 # (x1 W confirmed: tracks house load across discharge 1239->1051 and
 # charge 1024 states). 35171 "total load" REMOVED 2026-12-23 (owner
 # decision): never tracked load in any observed state — label suspect.
-# One block 35169..35170 (backup load S32 only).
-BACKUP_LOAD_POWER_ADDRESS = 35169  # S32 W, x1 CONFIRMED (promoted 2026-12-22)
-LOAD_BLOCK_ADDRESS = BACKUP_LOAD_POWER_ADDRESS  # 35169
-LOAD_BLOCK_COUNT = 2  # backup load S32 only (35171 total-load retired)
+# One block 35169..35170 (house load S32 only).
+HOUSE_LOAD_POWER_ADDRESS = 35169  # S32 W, x1 CONFIRMED (promoted 2026-12-22; renamed from "backup load" — tracks house load)
+LOAD_BLOCK_ADDRESS = HOUSE_LOAD_POWER_ADDRESS  # 35169
+LOAD_BLOCK_COUNT = 2  # house load S32 only (35171 total-load retired)
 
 # Meter detail (Meter device). Energy totals 36015/36017 (float32) are
 # DEAD on this firmware — permanent 0.00, proven 2026-12-23 (#33: day-

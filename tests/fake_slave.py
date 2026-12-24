@@ -169,7 +169,7 @@ FIELD_VERIFIED_REGISTERS: dict[int, int] = {
     35133: 0x0000,  # T phase frequency 0
     35134: 0x0000,  # T phase power 0
     35135: 0x0000,
-    35169: 0x0000,  # backup load power 891 W (2026-12-21 morning probe;
+    35169: 0x0000,  # house load power 891 W (2026-12-21 morning probe;
     35170: 0x037B,  # PROMOTED x1 W 2026-12-22 on 1239/1051/1024 W evidence), high word
     35171: 0x0000,  # total load power RAW 137, high word
     35172: 0x0089,  # total load power RAW 137, low word

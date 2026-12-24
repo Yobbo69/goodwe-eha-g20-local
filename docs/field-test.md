@@ -277,7 +277,7 @@ Checks (each one is a pass/fail item):
         decode bug (the decode follows the official float32 type).
         Record the outcome; do not "fix" the decode.
       - *Raw-only entities (no unit, no device class — plain integers):*
-        *(2026-12-22 update: `load_backup_power` (35169, ×1 W) and `bms_power`
+        *(2026-12-22 update: `house_load` (35169, ×1 W) and `bms_power`
         (37080, S32 W negative = charge) PROMOTED to scaled W entities after
         two-state field evidence — see `docs/registers.md`. Remaining raw set:
         35001, 35171, 37004/37005, 37076, 45350.)*
@@ -289,7 +289,7 @@ Checks (each one is a pass/fail item):
         between discharge and charge states — state-dependent, stays raw),
         `sensor.battery_bms_rated_capacity_raw` (**942** morning / **9420**
         evening — suspect mislabel, stays raw),
-        (promoted 2026-12-22, no longer raw: `sensor.inverter_load_backup_power`
+        (promoted 2026-12-22, no longer raw: `sensor.inverter_house_load`
         35169 ×1 W — 891/1239/1051/1024 W evidence; `sensor.battery_bms_power`
         37080 S32 W — −1642/−672 charge vs +7210 discharge evidence).
         Cross-check each against the SEMS app
