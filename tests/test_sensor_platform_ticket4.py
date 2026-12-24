@@ -50,7 +50,7 @@ NEW_ENTITIES: list[tuple[str, str, str]] = [
     ("sensor.inverter_phase_t_current", "inverter", "phase_t_current"),
     ("sensor.inverter_phase_t_frequency", "inverter", "phase_t_frequency"),
     ("sensor.inverter_phase_t_power", "inverter", "phase_t_power"),
-    ("sensor.inverter_load_backup_power", "inverter", "load_backup_power"),
+    ("sensor.inverter_house_load", "inverter", "house_load"),
     ("sensor.meter_power_r", "meter", "power_r"),
     ("sensor.meter_power_s", "meter", "power_s"),
     ("sensor.meter_power_t", "meter", "power_t"),
@@ -171,7 +171,7 @@ class TestNewEntityValues:
             ("sensor.inverter_pv1_voltage", "voltage", "V"),
             ("sensor.inverter_pv1_current", "current", "A"),
             ("sensor.inverter_mppt1_power", "power", "W"),
-            ("sensor.inverter_load_backup_power", "power", "W"),
+            ("sensor.inverter_house_load", "power", "W"),
             ("sensor.battery_bms_power", "power", "W"),
             ("sensor.inverter_phase_r_frequency", "frequency", "Hz"),
             ("sensor.meter_power_total", "power", "W"),
@@ -200,10 +200,10 @@ class TestNewEntityValues:
             assert "register" not in attrs, entity_id
 
     async def test_promoted_entities_are_scaled_measurements(self, hass, dongle):
-        """2026-12-22 promotions: backup load + BMS power are scaled W."""
+        """2026-12-22 promotions: house load + BMS power are scaled W."""
         await setup_entry(hass, dongle)
         for entity_id, expected in (
-            ("sensor.inverter_load_backup_power", "891"),
+            ("sensor.inverter_house_load", "891"),
             ("sensor.battery_bms_power", "-1642"),
         ):
             attrs = hass.states.get(entity_id).attributes

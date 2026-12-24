@@ -173,7 +173,7 @@ Single-phase installation: phase R carries live readings while S and T stay `0` 
 
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
-| `35169` | 2 | `S32 W` | `sensor.inverter_load_backup_power` | **PROMOTED 2026-12-22** (`×1 W`): tracks house load across discharge (1239 → 1051 W vs implied ~1.0–1.3 kW) and charge (steady 1024 W) states. Map label "backup load" may be a misnomer — 35171 "total load" never tracked anything. |
+| `35169` | 2 | `S32 W` | `sensor.inverter_house_load` | **PROMOTED 2026-12-22** (`×1 W`): tracks house load across discharge (1239 → 1051 W vs implied ~1.0–1.3 kW) and charge (steady 1024 W) states. **RENAMED 2026-12-24** from "Load Backup Power" — the map's "backup load" label is a misnomer; this is the house load. 35171 "total load" never tracked anything. |
 | `35171` | 2 | `S32 W` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.inverter_load_total_power_raw` entity and its read were removed. Morning probe saw `137`; evening discharge probes saw `-45 → -65 W`. Does not track total house load; meaning unknown. |
 
 ### Meter — Energy Totals & Powers (`36015..36026`)

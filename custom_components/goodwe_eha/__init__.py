@@ -11,7 +11,7 @@ flow):
   battery power/current/mode, PV power, inverter power, grid exchange;
 - slow tier (~10 s default): state of charge (SOC), inverter work mode,
   the ticket #4 telemetry entities (PV strings + MPPT powers,
-  per-phase V/I/freq/power, backup load, meter energy/power/V/I,
+  per-phase V/I/freq/power, house load, meter energy/power/V/I,
   BMS SOH + detail), ticket #5 read-only config/status sensors,
   and ticket #16 TOU slot-table read-back.
 

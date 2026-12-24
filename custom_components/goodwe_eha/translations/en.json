@@ -222,8 +222,8 @@
       "inverter_phase_t_power": {
         "name": "Phase T Power"
       },
-      "inverter_load_backup_power": {
-        "name": "Load Backup Power"
+      "inverter_house_load": {
+        "name": "House Load"
       },
       "meter_power_r": {
         "name": "Power R"
