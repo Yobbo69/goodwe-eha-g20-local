@@ -1,15 +1,17 @@
 """Two-tier coordinators for the GoodWe EHA G20 local integration.
 
 Fast tier (~2 s, ``GoodWeFastCoordinator``): second-scale-changing
-power-flow values only — battery power/current/mode, PV power, inverter
-power, grid exchange — read as exact-address FC03 batches (ADR-0002:
-no block walks, FC04 dead).
+power-flow values only — battery power, PV power, grid exchange,
+house load — read as exact-address FC03 batches (ADR-0002: no block
+walks, FC04 dead).
 
 Slow tier (~10 s, independently configurable, ``GoodWeSlowCoordinator``):
 state of charge (re-tiered from fast by the ticket #2 amendment — SOC
-moves on the order of percent per minute), inverter work mode, the
-ticket #4 telemetry groups (PV strings/MPPT, per-phase, loads, meter
-detail, BMS detail), and the ticket #5 config/status registers.
+moves on the order of percent per minute), inverter work mode, battery
+current/mode and inverter power (re-tiered from fast 2026-12-24), the
+ticket #4 telemetry groups (PV strings/MPPT, per-phase, meter detail,
+BMS detail), the ticket #5 config/status registers, and the DERIVED
+cumulative grid totals (displayed here; fed by the fast tier).
 
 Fail-safe (per tier): after ``MAX_CONSECUTIVE_FAILURES`` (3) consecutive
 read failures the tier goes unavailable and backs off. Only transport
@@ -442,18 +444,19 @@ class GoodWeTierCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 class GoodWeFastCoordinator(GoodWeTierCoordinator):
     """Fast tier (~2 s): power-flow values, exact-address FC03 batches.
 
-    Read plan (three batches per cycle, no block walks):
-      * 35181 x4 — battery current (int16 x0.1 A), battery power
-        (int32 W, high word first), battery mode (enum)
-      * 35137 x4 — inverter power (int32 W), grid exchange (int32 W)
+    Read plan (four batches per cycle, no block walks):
+      * 35182 x2 — battery power (int32 W, high word first)
+      * 35139 x2 — grid exchange (int32 W)
       * 35301 x2 — PV total power (uint32 W)
+      * 35169 x2 — house load power (int32 W)
 
     Ticket #33 amended scope: when a ``GridEnergyIntegrator`` is wired
     (grid_energy.py), every successful cycle also feeds the decoded
-    grid-exchange watts into it and injects the two DERIVED cumulative
-    totals (``grid_export_total`` / ``grid_import_total``, kWh) into
-    the tier data. A failed cycle never feeds — the integrator's gap
-    rule covers outages honestly.
+    grid-exchange watts into it. The two DERIVED cumulative totals
+    (``grid_export_total`` / ``grid_import_total``, kWh) are injected
+    on the SLOW tier (re-tiered 2026-12-24) — the fast tier feeds the
+    integrator but no longer publishes them. A failed cycle never
+    feeds — the integrator's gap rule covers outages honestly.
     """
 
     def __init__(
@@ -471,22 +474,23 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
         self._grid_integrator = grid_integrator
 
     async def _async_read_tier(self) -> dict[str, Any]:
-        """Read the three fast-tier batches and decode every value."""
+        """Read the fast-tier batches and decode every value."""
         # The client guarantees exact payload lengths (short reads raise),
-        # so plain offset slicing below is safe.
-        #
-        # AC block: inverter power (35137, int32) through grid exchange
-        # (35139, int32) — 35137..35140 inclusive, derived from the
-        # addresses so the read plan can never drift from the constants.
-        ac_count = (GRID_EXCHANGE_ADDRESS - INVERTER_POWER_ADDRESS) + 2
+        # so plain offset slicing below is safe. Each register is read in
+        # the one tier that decodes it (exact-address FC03, ADR-0002);
+        # battery current/mode and inverter power re-tiered to slow,
+        # house load re-tiered from slow to fast, 2026-12-24.
         try:
-            battery = await self._client.read_holding_registers(
-                BATTERY_BLOCK_ADDRESS, BATTERY_BLOCK_COUNT
+            battery_power = await self._client.read_holding_registers(
+                BATTERY_POWER_ADDRESS, 2
             )
-            ac = await self._client.read_holding_registers(
-                INVERTER_POWER_ADDRESS, ac_count
+            grid = await self._client.read_holding_registers(
+                GRID_EXCHANGE_ADDRESS, 2
             )
             pv = await self._client.read_holding_registers(PV_POWER_ADDRESS, 2)
+            load = await self._client.read_holding_registers(
+                LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT
+            )
         except Exception:
             # Ticket #33 amended scope: a failed cycle saw UNKNOWN power —
             # drop the integrator's delta-time reference so the next
@@ -497,57 +501,46 @@ class GoodWeFastCoordinator(GoodWeTierCoordinator):
                 self._grid_integrator.rebaseline()
             raise
 
-        # Offsets within the battery block 35181..35184:
-        #   +0 current (int16 x0.1 A), +1..+2 power (int32 W), +3 mode.
-        current_off = BATTERY_CURRENT_ADDRESS - BATTERY_BLOCK_ADDRESS
-        power_off = BATTERY_POWER_ADDRESS - BATTERY_BLOCK_ADDRESS
-        mode_off = BATTERY_MODE_ADDRESS - BATTERY_BLOCK_ADDRESS
-        # Offset of grid exchange within the AC block 35137..35140.
-        grid_off = GRID_EXCHANGE_ADDRESS - INVERTER_POWER_ADDRESS
         data = {
-            DATA_KEY_BATTERY_CURRENT: int16_scaled(
-                battery[current_off : current_off + 1], BATTERY_CURRENT_SCALE
-            ),
-            DATA_KEY_BATTERY_POWER: int32_signed(
-                battery[power_off : power_off + 2]
-            ),
-            DATA_KEY_BATTERY_MODE: enum_label(battery[mode_off], BATTERY_MODES),
-            # AC block 35137..35140: inverter power (int32) then grid
-            # exchange (int32).
-            DATA_KEY_INVERTER_POWER: int32_signed(ac[0:2]),
-            DATA_KEY_GRID_EXCHANGE: int32_signed(ac[grid_off : grid_off + 2]),
+            DATA_KEY_BATTERY_POWER: int32_signed(battery_power[0:2]),
+            DATA_KEY_GRID_EXCHANGE: int32_signed(grid[0:2]),
             DATA_KEY_PV_POWER: uint32(pv),
+            # House load (35169 S32 W) re-tiered slow -> fast 2026-12-24.
+            DATA_KEY_HOUSE_LOAD: int32_signed(load[0:2]),
         }
 
-        # Ticket #33 amended scope: derive the cumulative grid totals.
-        # Feed ONLY on a successful decode (unreachable on a read
-        # failure — the exception propagates first and the integrator
-        # has already rebaselined), so tier outages become honest
-        # baselines, never fabricated energy.
+        # Ticket #33 amended scope: feed the integrator on a successful
+        # decode only (unreachable on a read failure — the exception
+        # propagates first and the integrator has already rebaselined),
+        # so tier outages become honest baselines, never fabricated
+        # energy. The DERIVED totals are injected on the slow tier
+        # (re-tiered 2026-12-24), not here.
         if self._grid_integrator is not None:
             integrator = self._grid_integrator
             integrator.feed(int(data[DATA_KEY_GRID_EXCHANGE]))
             await integrator.async_maybe_save()
-            data[DATA_KEY_GRID_EXPORT_TOTAL] = integrator.export_kwh
-            data[DATA_KEY_GRID_IMPORT_TOTAL] = integrator.import_kwh
         return data
 
 
 class GoodWeSlowCoordinator(GoodWeTierCoordinator):
     """Slow tier (~10 s, independently configurable).
 
-    Carries SOC, work mode and (ticket #4) the remaining telemetry:
-    PV strings + MPPT powers, per-phase V/I/freq/power, load powers
-    (raw-only), meter energy/power/V/I and BMS detail. Every group is
-    one exact-address FC03 batch (ADR-0002: no block walks, FC04
-    dead); block spans derive from the address constants so the read
-    plan cannot drift.
+    Carries SOC, work mode, battery current/mode and inverter power
+    (re-tiered from fast 2026-12-24) and (ticket #4) the remaining
+    telemetry: PV strings + MPPT powers, per-phase V/I/freq/power,
+    meter energy/power/V/I and BMS detail. Also displays the DERIVED
+    cumulative grid totals (grid_energy.py), fed by the fast tier.
+    Every group is one exact-address FC03 batch (ADR-0002: no block
+    walks, FC04 dead); block spans derive from the address constants
+    so the read plan cannot drift.
 
     Read plan (one cycle, in order):
       * 35103 x16  — PV block: PV1-4 V/I (x0.1), MPPT1-4 power (uint32 W)
       * 35121 x15  — per-phase block: R/S/T V (x0.1), I (x0.1),
                      freq (x0.01), power (int32 W)
-      * 35169 x2   — house load power (S32 W, promoted)
+      * 35137 x2   — inverter power (int32 W; re-tiered from fast)
+      * 35181 x1   — battery current (int16 x0.1 A; re-tiered from fast)
+      * 35184 x1   — battery mode (enum; re-tiered from fast)
       * 35187 x1   — inverter work mode (enum)
       * 36015 x12  — meter block: power R/S/T/total (int32 W); the
                      float32 energy totals 36015/36017 are dead on this
@@ -582,12 +575,14 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         hass: HomeAssistant,
         client: GoodWeModbusClient,
         config_entry: ConfigEntry | None = None,
+        grid_integrator: GridEnergyIntegrator | None = None,
         **kwargs: Any,
     ) -> None:
         """Slow tier polls at SLOW_SCAN_INTERVAL unless overridden."""
         kwargs.setdefault("name", f"{DOMAIN}_slow")
         kwargs.setdefault("scan_interval", SLOW_SCAN_INTERVAL)
         super().__init__(hass, client, config_entry=config_entry, **kwargs)
+        self._grid_integrator = grid_integrator
 
     async def _async_read_tier(self) -> dict[str, Any]:
         """Read every slow-tier batch and decode all values."""
@@ -609,6 +604,17 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         )
         batt_v = await self._client.read_holding_registers(
             BATTERY1_VOLTAGE_ADDRESS, 1
+        )
+        # Re-tiered fast -> slow 2026-12-24: battery current, battery
+        # mode and inverter power move off the 2 s rail.
+        batt_current = await self._client.read_holding_registers(
+            BATTERY_CURRENT_ADDRESS, 1
+        )
+        batt_mode = await self._client.read_holding_registers(
+            BATTERY_MODE_ADDRESS, 1
+        )
+        inv_power = await self._client.read_holding_registers(
+            INVERTER_POWER_ADDRESS, 2
         )
         warn = await self._client.read_holding_registers(
             WARNING_CODE_ADDRESS, 1
@@ -642,9 +648,6 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         )
         phase = await self._client.read_holding_registers(
             PER_PHASE_BLOCK_ADDRESS, PER_PHASE_BLOCK_COUNT
-        )
-        load = await self._client.read_holding_registers(
-            LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT
         )
         mode = await self._client.read_holding_registers(
             WORK_MODE_ADDRESS, 1
@@ -917,10 +920,6 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
                 phase[p_off : p_off + 2]
             )
 
-        # Load block 35169..35170: 35169 house load promoted (S32 W,
-        # x1 confirmed); 35171 total-load retired 2026-12-23.
-        house_off = off(HOUSE_LOAD_POWER_ADDRESS, LOAD_BLOCK_ADDRESS)
-
         # Meter block 36015..36026: the float32 energy totals
         # (36015/36017) are DEAD on this firmware (permanent 0.00 —
         # proven 2026-12-23, #33) and their entities were retired the
@@ -981,18 +980,20 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
                 f"TOU slot table decode failed: {err}"
             ) from err
 
-        return {
+        data = {
             **pv_data,
             **pv_energy_data,
             **expanded_data,
             **energy_counter_data,
             **temperature_data,
             **phase_data,
-            # PROMOTED 2026-12-22: x1 W confirmed by two-state field
-            # evidence (tracks house load in discharge and charge states).
-            DATA_KEY_HOUSE_LOAD: int32_signed(
-                load[house_off : house_off + 2]
+            # Re-tiered fast -> slow 2026-12-24: battery current, mode
+            # and inverter power; house load moved to the fast tier.
+            DATA_KEY_BATTERY_CURRENT: int16_scaled(
+                batt_current, BATTERY_CURRENT_SCALE
             ),
+            DATA_KEY_BATTERY_MODE: enum_label(batt_mode[0], BATTERY_MODES),
+            DATA_KEY_INVERTER_POWER: int32_signed(inv_power),
             DATA_KEY_SOC: soc,
             DATA_KEY_WORK_MODE: enum_label(mode[0], WORK_MODES),
             **{
@@ -1041,6 +1042,15 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
             DATA_KEY_PARALLEL_STRONG_CHARGE_RAW: raw_value(parallel_strong),
             DATA_KEY_BATTERY_MIN_SOC_CONFIG: uint16(min_soc_cfg),
         }
+
+        # Ticket #33 amended scope (re-tiered 2026-12-24): display the
+        # DERIVED cumulative grid totals here. The fast tier feeds the
+        # integrator every ~2 s; the slow tier only reads its current
+        # totals, so the values are tick-rate independent.
+        if self._grid_integrator is not None:
+            data[DATA_KEY_GRID_EXPORT_TOTAL] = self._grid_integrator.export_kwh
+            data[DATA_KEY_GRID_IMPORT_TOTAL] = self._grid_integrator.import_kwh
+        return data
 
 
 # Backwards-compatible alias: ticket #1 called the single coordinator

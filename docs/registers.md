@@ -13,24 +13,25 @@ Primary references:
 
 ## Fast Tier (`goodwe_eha_fast`, default `2 s`)
 
-Three FC03 batches per cycle: `35181 ×4`, `35137 ×4`, `35301 ×2`. Every
-successful cycle also feeds the decoded `35139` into the DERIVED grid-energy
-integrator (`grid_energy.py`, ticket #33 amended scope — see below).
+Four FC03 batches per cycle: `35182 ×2`, `35139 ×2`, `35301 ×2`, `35169 ×2`.
+Every successful cycle also feeds the decoded `35139` into the DERIVED
+grid-energy integrator (`grid_energy.py`, ticket #33 amended scope — see
+below); the two derived totals are **displayed on the slow tier** since
+2026-12-24. Battery current (`35181`), battery mode (`35184`) and
+inverter power (`35137`) re-tiered here → slow the same day.
 
 | Address | Regs | Official type / scale | Device | Entity ID | Observations & notes |
 |---:|---:|---|---|---|---|
-| `35181` | 1 | `S16 ×0.1 A` | Battery | `sensor.battery_current` | Negative = charging, positive = discharging. Observed `-4.1 A` charging. |
 | `35182` | 2 | `S32 W` | Battery | `sensor.battery_power` | Negative = charging, positive = discharging. Observed `-504..-713 W` charging. |
-| `35184` | 1 | `U16` enum | Battery | `sensor.battery_mode` | `0` none, `1` standby, `2` discharging, `3` charging. Unknown codes render `unknown (<code>)`. |
-| `35137` | 2 | `S32 W` | Inverter | `sensor.inverter_power` | Total inverter active power. Observed `1496..1719 W`. |
 | `35139` | 2 | `S32 W` | Meter | `sensor.meter_grid_exchange` | **Sign confirmed 2026-12-21 (ticket #2):** positive = export, negative = import (`+6009 W` during ~6 kW export, agreeing with meter total `36025` at `+6027 W`). Earlier observed `-128..+33 W`. **This is the integration source for the derived cumulative grid totals** (`sensor.meter_grid_export_total` / `sensor.meter_grid_import_total`, ticket #33 amended scope). |
 | `35301` | 2 | `U32 W` | Inverter | `sensor.inverter_pv_power` | Total PV power. Observed `2435..2446 W`. |
+| `35169` | 2 | `S32 W` | Inverter | `sensor.inverter_house_load` | House load. **RE-TIERED slow → fast 2026-12-24** (owner decision — the 2 s rail exists for values automations act on). See *Inverter — Load Powers* below. |
 
 ---
 
 ## Slow Tier (`goodwe_eha_slow`, default `10 s`)
 
-Thirty-two FC03 batches per cycle: telemetry — `35103 ×16`, `35191 ×8`, `33006 ×2`, `35141 ×4`, `35180 ×1`, `35185 ×1`, `35345 ×4`, `35353 ×12`, `36010 ×4`, `36014 ×1`, `36033 ×2`, `36041 ×2`, `35199 ×13`, `35174 ×3`, `35121 ×15`, `35169 ×2`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37007 ×2`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`. (The `35001`, `35365`, `36001`, `10476`, `37076` and `45350` batches were retired 2026-12-23; `35185` shrank to `×1` and `35169` to `×2`; the BMS block re-anchored to `37007 ×2`.)
+Thirty-four FC03 batches per cycle: telemetry — `35103 ×16`, `35191 ×8`, `33006 ×2`, `35141 ×4`, `35180 ×1`, `35137 ×2`, `35181 ×1`, `35184 ×1`, `35185 ×1`, `35345 ×4`, `35353 ×12`, `36010 ×4`, `36014 ×1`, `36033 ×2`, `36041 ×2`, `35199 ×13`, `35174 ×3`, `35121 ×15`, `35187 ×1`, `36015 ×12`, `36052 ×6`, `37007 ×2`, `37080 ×2`; config/status (ticket #5) — `42000 ×3`, `42003 ×3`, `47000 ×1`, `47505 ×1`, `47509 ×4`, `47545 ×2`, `47612 ×1`, `45356 ×1`; TOU read-back (ticket #16) — `47547 ×48`, `47606 ×1`, `47616 ×1`. (The `35001`, `35365`, `36001`, `10476`, `37076` and `45350` batches were retired 2026-12-23; `35185` shrank to `×1`; the BMS block re-anchored to `37007 ×2`. Re-tiered fast → slow 2026-12-24: `35137 ×2`, `35181 ×1`, `35184 ×1` in; `35169 ×2` out.)
 
 ### Inverter — Status
 
@@ -173,7 +174,7 @@ Single-phase installation: phase R carries live readings while S and T stay `0` 
 
 | Address | Regs | Official type / scale | Entity ID | Observations & notes |
 |---:|---:|---|---|---|
-| `35169` | 2 | `S32 W` | `sensor.inverter_house_load` | **PROMOTED 2026-12-22** (`×1 W`): tracks house load across discharge (1239 → 1051 W vs implied ~1.0–1.3 kW) and charge (steady 1024 W) states. **RENAMED 2026-12-24** from "Load Backup Power" — the map's "backup load" label is a misnomer; this is the house load. 35171 "total load" never tracked anything. |
+| `35169` | 2 | `S32 W` | `sensor.inverter_house_load` | **PROMOTED 2026-12-22** (`×1 W`): tracks house load across discharge (1239 → 1051 W vs implied ~1.0–1.3 kW) and charge (steady 1024 W) states. **RENAMED 2026-12-24** from "Load Backup Power" — the map's "backup load" label is a misnomer; this is the house load. **RE-TIERED slow → fast 2026-12-24** (listed under the Fast Tier table above). 35171 "total load" never tracked anything. |
 | `35171` | 2 | `S32 W` | — | **RETIRED 2026-12-23** (owner decision — low-value noise): the `sensor.inverter_load_total_power_raw` entity and its read were removed. Morning probe saw `137`; evening discharge probes saw `-45 → -65 W`. Does not track total house load; meaning unknown. |
 
 ### Meter — Energy Totals & Powers (`36015..36026`)
@@ -192,16 +193,21 @@ Single-phase installation: phase R carries live readings while S and T stay `0` 
 No register on this firmware carries trustworthy cumulative grid
 import/export (see the verdicts above), so the two cumulative sensors are
 **derived** — they integrate the field-verified grid-exchange power `35139`
-every fast-tier cycle (~2 s) in `grid_energy.py`:
+every fast-tier cycle (~2 s) in `grid_energy.py`. The integration feed
+stays on the fast tier; the two **entities are displayed on the slow
+tier** (~10 s) since 2026-12-24 — the accumulator is delta-time based,
+so the slower display cadence changes nothing about the values, only
+how often they refresh:
 
 | Entity ID | Source | Notes |
 |---|---|---|
-| `sensor.meter_grid_export_total` | `35139` > 0 | kWh, `total_increasing`; not register-backed (`register` attribute absent). |
-| `sensor.meter_grid_import_total` | `35139` < 0 | kWh, `total_increasing`; not register-backed. |
+| `sensor.meter_grid_export_total` | `35139` > 0 | kWh, `total_increasing`; not register-backed (`register` attribute absent). Displayed on the slow tier (~10 s). |
+| `sensor.meter_grid_import_total` | `35139` < 0 | kWh, `total_increasing`; not register-backed. Displayed on the slow tier (~10 s). |
 
 Mechanics and honest caveats (baked into the entity notes and unit tests):
 
-- **Trapezoidal rule** at fast cadence; accuracy well under 1% for
+- **Trapezoidal rule** at fast cadence (the feed is every ~2 s even
+  though the entities refresh every ~10 s); accuracy well under 1% for
   household loads — not a revenue-grade meter.
 - **Counts only while HA runs.** The lifetime figures start at sensor
   install and will never match the app's lifetime numbers.

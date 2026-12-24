@@ -25,6 +25,10 @@ from custom_components.goodwe_eha.const import (
     BATTERY1_VOLTAGE_ADDRESS,
     BATTERY_BLOCK_ADDRESS,
     BATTERY_BLOCK_COUNT,
+    BATTERY_CURRENT_ADDRESS,
+    BATTERY_MODE_ADDRESS,
+    BATTERY_POWER_ADDRESS,
+    GRID_EXCHANGE_ADDRESS,
     BATTERY_MIN_SOC_CONFIG_ADDRESS,
     BMS_BLOCK_ADDRESS,
     BMS_BLOCK_COUNT,
@@ -77,6 +81,8 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_AC_APPARENT_POWER,
     DATA_KEY_AC_REACTIVE_POWER,
     DATA_KEY_BATTERY1_VOLTAGE,
+    DATA_KEY_BATTERY_CURRENT,
+    DATA_KEY_BATTERY_MODE,
     DATA_KEY_BATTERY_CHARGE_ENERGY_DAY,
     DATA_KEY_BATTERY_CHARGE_ENERGY_TOTAL,
     DATA_KEY_BATTERY_DISCHARGE_ENERGY_DAY,
@@ -90,6 +96,7 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_INVERTER_APPARENT_POWER_T,
     DATA_KEY_INVERTER_HEATSINK_TEMPERATURE,
     DATA_KEY_INVERTER_MODULE_TEMPERATURE,
+    DATA_KEY_INVERTER_POWER,
     DATA_KEY_INVERTER_REACTIVE_POWER_R,
     DATA_KEY_INVERTER_REACTIVE_POWER_S,
     DATA_KEY_INVERTER_REACTIVE_POWER_T,
@@ -158,6 +165,10 @@ EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, MAX_PV_POWER_ADDRESS, 2),  # 33006 x2
     (DEFAULT_UNIT_ID, AC_REACTIVE_POWER_ADDRESS, 4),  # 35141 x4 (var + VA)
     (DEFAULT_UNIT_ID, BATTERY1_VOLTAGE_ADDRESS, 1),  # 35180
+    # Re-tiered fast -> slow 2026-12-24: battery current, mode, inverter power.
+    (DEFAULT_UNIT_ID, BATTERY_CURRENT_ADDRESS, 1),  # 35181
+    (DEFAULT_UNIT_ID, BATTERY_MODE_ADDRESS, 1),  # 35184
+    (DEFAULT_UNIT_ID, INVERTER_POWER_ADDRESS, 2),  # 35137..35138
     (DEFAULT_UNIT_ID, WARNING_CODE_ADDRESS, 1),  # 35185 warning code (safety country retired)
     (DEFAULT_UNIT_ID, MPPT_CURRENT_BLOCK_ADDRESS, 4),  # 35345 x4
     (DEFAULT_UNIT_ID, PHASE_VAR_BLOCK_ADDRESS, 12),  # 35353 x12 (var + VA R/S/T)
@@ -169,7 +180,6 @@ EXPECTED_READ_PLAN = [
     (DEFAULT_UNIT_ID, ENERGY_COUNTER_BLOCK_ADDRESS, ENERGY_COUNTER_BLOCK_COUNT),  # 35199 x13
     (DEFAULT_UNIT_ID, INVERTER_TEMP_BLOCK_ADDRESS, INVERTER_TEMP_BLOCK_COUNT),  # 35174 x3
     (DEFAULT_UNIT_ID, PER_PHASE_BLOCK_ADDRESS, PER_PHASE_BLOCK_COUNT),  # 35121 x15
-    (DEFAULT_UNIT_ID, LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT),  # 35169 x2 house load
     (DEFAULT_UNIT_ID, WORK_MODE_ADDRESS, 1),  # 35187 unchanged
     (DEFAULT_UNIT_ID, METER_BLOCK_ADDRESS, METER_BLOCK_COUNT),  # 36015 x12
     (DEFAULT_UNIT_ID, METER_VI_BLOCK_ADDRESS, METER_VI_BLOCK_COUNT),  # 36052 x6
@@ -229,16 +239,17 @@ class TestSlowTierReadPlan:
             await coord.async_shutdown()
 
     async def test_fast_tier_read_plan_untouched(self, dongle, hass):
-        """Ticket #4 does not touch the fast tier: same three batches."""
+        """The fast tier reads battery power, grid exchange, PV and house load."""
         coord = GoodWeFastCoordinator(
             hass, dongle.client(), config_entry=dongle.entry()
         )
         try:
             await coord.async_config_entry_first_refresh()
             assert dongle.slave.received_requests == [
-                (DEFAULT_UNIT_ID, BATTERY_BLOCK_ADDRESS, BATTERY_BLOCK_COUNT),
-                (DEFAULT_UNIT_ID, INVERTER_POWER_ADDRESS, 4),
+                (DEFAULT_UNIT_ID, BATTERY_POWER_ADDRESS, 2),
+                (DEFAULT_UNIT_ID, GRID_EXCHANGE_ADDRESS, 2),
                 (DEFAULT_UNIT_ID, PV_POWER_ADDRESS, 2),
+                (DEFAULT_UNIT_ID, LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT),
             ]
         finally:
             await coord.async_shutdown()
@@ -414,10 +425,23 @@ class TestSlowTierDecodes:
         try:
             await coord.async_config_entry_first_refresh()
             data = coord.data
-            # Promoted 2026-12-22: 35169 decodes as scaled S32 W.
-            assert data[DATA_KEY_HOUSE_LOAD] == 891
+            # House load re-tiered onto the fast tier 2026-12-24 — no
+            # longer decoded on the slow tier.
+            assert DATA_KEY_HOUSE_LOAD not in data
             # 35171 total load retired 2026-12-23 (owner decision).
             assert "load_total_power_raw" not in data
+        finally:
+            await coord.async_shutdown()
+
+    async def test_retiered_battery_and_inverter_values(self, dongle, hass):
+        """Battery current/mode and inverter power re-tiered onto slow."""
+        coord = _seeded_slow(dongle, hass)
+        try:
+            await coord.async_config_entry_first_refresh()
+            data = coord.data
+            assert data[DATA_KEY_BATTERY_CURRENT] == pytest.approx(-4.1)
+            assert data[DATA_KEY_BATTERY_MODE] == "charging"
+            assert data[DATA_KEY_INVERTER_POWER] == 1496
         finally:
             await coord.async_shutdown()
 
@@ -479,7 +503,6 @@ class TestSlowTierFailSafeExtended:
         [
             PV_BLOCK_ADDRESS,
             PER_PHASE_BLOCK_ADDRESS,
-            LOAD_BLOCK_ADDRESS,
             METER_BLOCK_ADDRESS,
             METER_VI_BLOCK_ADDRESS,
             BMS_BLOCK_ADDRESS,

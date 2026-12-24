@@ -8,8 +8,9 @@ integrate the FIELD-VERIFIED grid-exchange power (35139, sign
 confirmed 2026-12-21: positive = export) every fast cycle.
 
 These tests cover grid_energy.py (trapezoidal math, gap honesty,
-persistence) and its fast-tier wiring (feed on success, inject keys,
-never fabricate energy across outages). ``feed``/``async_save`` take
+persistence) and its wiring: the fast tier feeds the integrator on
+success and the slow tier injects the two derived keys into its data
+(re-tiered 2026-12-24), never fabricating energy across outages. ``feed``/``async_save`` take
 explicit ``now`` timestamps for deterministic math; the fast-tier
 wiring tests use the real monotonic clock with a short sleep.
 """
@@ -30,6 +31,7 @@ from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_GRID_EXPORT_TOTAL,
     DATA_KEY_GRID_IMPORT_TOTAL,
     GoodWeFastCoordinator,
+    GoodWeSlowCoordinator,
 )
 from custom_components.goodwe_eha.grid_energy import (
     GridEnergyIntegrator,
@@ -211,12 +213,14 @@ class TestPersistence:
 
 
 # ---------------------------------------------------------------------------
-# Fast-tier wiring (real monotonic clock; short sleeps keep dt tiny)
+# Tier wiring (real monotonic clock; short sleeps keep dt tiny)
 # ---------------------------------------------------------------------------
 
 
-class TestFastTierWiring:
-    async def test_fast_tier_feeds_and_injects_totals(self, hass, dongle):
+class TestTierWiring:
+    async def test_fast_tier_feeds_but_no_longer_publishes(self, hass, dongle):
+        """The fast tier feeds the integrator; the derived keys moved to
+        the slow tier 2026-12-24, so fast data must NOT carry them."""
         integ = await _restored(hass, grid_energy_store_key("fast-wiring"))
         coord = GoodWeFastCoordinator(
             hass,
@@ -230,27 +234,66 @@ class TestFastTierWiring:
         try:
             await coord.async_config_entry_first_refresh()
             data = coord.data
-            # the verified power is decoded and the derived keys injected
+            # the verified power is decoded; the derived keys are not here
             assert data[DATA_KEY_GRID_EXCHANGE] == 33
-            assert DATA_KEY_GRID_EXPORT_TOTAL in data
-            assert DATA_KEY_GRID_IMPORT_TOTAL in data
+            assert DATA_KEY_GRID_EXPORT_TOTAL not in data
+            assert DATA_KEY_GRID_IMPORT_TOTAL not in data
             # first feed only baselines — nothing fabricated yet
-            assert data[DATA_KEY_GRID_EXPORT_TOTAL] == 0.0
-            assert data[DATA_KEY_GRID_IMPORT_TOTAL] == 0.0
+            assert integ.export_kwh == 0.0
+            assert integ.import_kwh == 0.0
 
             # drive the seed negative (import) and let real time pass
             dongle.slave.registers[35139] = 0xFFFF
             dongle.slave.registers[35140] = 0xE890  # -6000 W
             await asyncio.sleep(0.1)
             await coord.async_refresh()
-            data = coord.data
-            assert data[DATA_KEY_GRID_EXCHANGE] == -6000
+            assert coord.data[DATA_KEY_GRID_EXCHANGE] == -6000
             # trapezoidal across the sign change: avg (-6000 + 33)/2 W
             # over ~0.1 s -> a tiny import, and export stays 0.
-            assert data[DATA_KEY_GRID_IMPORT_TOTAL] > 0.0
-            assert data[DATA_KEY_GRID_EXPORT_TOTAL] == 0.0
+            assert integ.import_kwh > 0.0
+            assert integ.export_kwh == 0.0
         finally:
             await coord.async_shutdown()
+
+    async def test_slow_tier_injects_the_derived_totals(self, hass, dongle):
+        """The slow tier reads the integrator's current totals into its
+        data — the entities are displayed there now (re-tiered
+        2026-12-24). Values are tick-rate independent."""
+        integ = await _restored(hass, grid_energy_store_key("slow-inject"))
+        integ.feed(6000, now=0.0)
+        integ.feed(6000, now=60.0)  # 6000 W x 60 s = 0.1 kWh export
+        slow = GoodWeSlowCoordinator(
+            hass,
+            dongle.client(),
+            config_entry=dongle.entry(),
+            backoff_base=0.05,
+            backoff_max=0.2,
+            grid_integrator=integ,
+        )
+        dongle._coordinators.append(slow)
+        try:
+            await slow.async_config_entry_first_refresh()
+            data = slow.data
+            assert data[DATA_KEY_GRID_EXPORT_TOTAL] == pytest.approx(0.1)
+            assert data[DATA_KEY_GRID_IMPORT_TOTAL] == 0.0
+        finally:
+            await slow.async_shutdown()
+
+    async def test_slow_tier_without_integrator_omits_keys(self, hass, dongle):
+        slow = GoodWeSlowCoordinator(
+            hass,
+            dongle.client(),
+            config_entry=dongle.entry(),
+            backoff_base=0.05,
+            backoff_max=0.2,
+        )
+        dongle._coordinators.append(slow)
+        try:
+            await slow.async_config_entry_first_refresh()
+            assert DATA_KEY_GRID_EXPORT_TOTAL not in slow.data
+            assert DATA_KEY_GRID_IMPORT_TOTAL not in slow.data
+        finally:
+            await slow.async_shutdown()
 
     async def test_failed_cycle_never_feeds(self, hass, dongle):
         """A tier outage becomes an honest gap: no feed, no fabrication."""

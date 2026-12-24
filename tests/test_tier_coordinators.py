@@ -1,11 +1,11 @@
 """Coordinator tests for the two-tier polling architecture (fake-slave level).
 
 Covers ticket #2 (amended): the fast tier (~2 s) carries only
-second-scale-changing values (battery power/current/mode, PV power,
-inverter power, grid exchange) read as exact-address FC03 batches; the
-slow tier (~10 s, independently configurable) carries SOC (re-tiered from
-fast per the amendment) and work mode. Fail-safe applies per tier, and
-protocol errors never close the shared TCP socket.
+second-scale-changing values (battery power, PV power, grid exchange,
+house load) read as exact-address FC03 batches; the slow tier (~10 s,
+independently configurable) carries SOC, work mode, battery current/mode
+and inverter power. Fail-safe applies per tier, and protocol errors never
+close the shared TCP socket.
 """
 
 from __future__ import annotations
@@ -17,13 +17,14 @@ from datetime import timedelta
 import pytest
 
 from custom_components.goodwe_eha.const import (
-    BATTERY_BLOCK_ADDRESS,
-    BATTERY_BLOCK_COUNT,
+    BATTERY_POWER_ADDRESS,
     BMS_BLOCK_ADDRESS,
     BMS_BLOCK_COUNT,
     DEFAULT_UNIT_ID,
     FAST_SCAN_INTERVAL,
-    INVERTER_POWER_ADDRESS,
+    GRID_EXCHANGE_ADDRESS,
+    LOAD_BLOCK_ADDRESS,
+    LOAD_BLOCK_COUNT,
     MAX_CONSECUTIVE_FAILURES,
     PV_POWER_ADDRESS,
     SLOW_SCAN_INTERVAL,
@@ -49,31 +50,31 @@ class TestFastTierCoordinator:
             await coord.async_shutdown()
 
     async def test_reads_exact_address_batches_only(self, dongle, hass):
-        """One cycle = three exact-address FC03 batches; no block walks."""
+        """One cycle = four exact-address FC03 batches; no block walks."""
         coord = GoodWeFastCoordinator(hass, dongle.client(), config_entry=dongle.entry())
         try:
             await coord.async_config_entry_first_refresh()
             assert dongle.slave.received_requests == [
-                (DEFAULT_UNIT_ID, BATTERY_BLOCK_ADDRESS, BATTERY_BLOCK_COUNT),
-                (DEFAULT_UNIT_ID, INVERTER_POWER_ADDRESS, 4),  # 35137..35140
+                (DEFAULT_UNIT_ID, BATTERY_POWER_ADDRESS, 2),  # 35182..35183
+                (DEFAULT_UNIT_ID, GRID_EXCHANGE_ADDRESS, 2),  # 35139..35140
                 (DEFAULT_UNIT_ID, PV_POWER_ADDRESS, 2),  # 35301..35302
+                (DEFAULT_UNIT_ID, LOAD_BLOCK_ADDRESS, LOAD_BLOCK_COUNT),  # 35169..35170
             ]
         finally:
             await coord.async_shutdown()
 
     async def test_decodes_field_verified_values(self, dongle, hass):
-        """Seeds decode end-to-end: power -504 W, current -4.1 A, mode
-        charging, PV 2435 W, inverter 1496 W, grid +33 W."""
+        """Seeds decode end-to-end: battery power -504 W, PV 2435 W,
+        grid +33 W, house load 891 W."""
         coord = GoodWeFastCoordinator(hass, dongle.client(), config_entry=dongle.entry())
         try:
             await coord.async_config_entry_first_refresh()
             data = coord.data
             assert data["battery_power"] == -504
-            assert data["battery_current"] == pytest.approx(-4.1)
-            assert data["battery_mode"] == "charging"
             assert data["pv_power"] == 2435
-            assert data["inverter_power"] == 1496
             assert data["grid_exchange"] == 33
+            # House load re-tiered onto the fast tier 2026-12-24.
+            assert data["house_load"] == 891
         finally:
             await coord.async_shutdown()
 

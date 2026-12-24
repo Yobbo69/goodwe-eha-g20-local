@@ -917,7 +917,7 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
     GoodWeSensorEntityDescription(
         key="power",
         translation_key="inverter_power",
-        tier="fast",
+        tier="slow",
         role="inverter",
         data_key=DATA_KEY_INVERTER_POWER,
         register=INVERTER_POWER_ADDRESS,
@@ -939,7 +939,7 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
     GoodWeSensorEntityDescription(
         key="house_load",
         translation_key="inverter_house_load",
-        tier="slow",
+        tier="fast",
         role="inverter",
         data_key=DATA_KEY_HOUSE_LOAD,
         register=HOUSE_LOAD_POWER_ADDRESS,
@@ -1110,7 +1110,7 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
     GoodWeSensorEntityDescription(
         key="current",
         translation_key="battery_current",
-        tier="fast",
+        tier="slow",
         role="battery",
         data_key=DATA_KEY_BATTERY_CURRENT,
         register=BATTERY_CURRENT_ADDRESS,
@@ -1123,7 +1123,7 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
     GoodWeSensorEntityDescription(
         key="mode",
         translation_key="battery_mode",
-        tier="fast",
+        tier="slow",
         role="battery",
         data_key=DATA_KEY_BATTERY_MODE,
         register=BATTERY_MODE_ADDRESS,
@@ -1200,7 +1200,7 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
     GoodWeSensorEntityDescription(
         key="grid_export_total",
         translation_key="meter_grid_export_total",
-        tier="fast",
+        tier="slow",
         role="meter",
         data_key=DATA_KEY_GRID_EXPORT_TOTAL,
         register=None,
@@ -1211,15 +1211,16 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         note=(
             "DERIVED: cumulative grid export, integrated from the "
             "grid-exchange power (35139, positive = export) every fast "
-            "cycle. Counts only while HA runs; lifetime figure starts "
-            "at sensor install, never matches the app's lifetime. "
-            "Restarts persist totals; gaps > 60 s do not accumulate."
+            "cycle; displayed on the slow tier (~10 s). Counts only "
+            "while HA runs; lifetime figure starts at sensor install, "
+            "never matches the app's lifetime. Restarts persist totals; "
+            "gaps > 60 s do not accumulate."
         ),
     ),
     GoodWeSensorEntityDescription(
         key="grid_import_total",
         translation_key="meter_grid_import_total",
-        tier="fast",
+        tier="slow",
         role="meter",
         data_key=DATA_KEY_GRID_IMPORT_TOTAL,
         register=None,
@@ -1230,9 +1231,10 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         note=(
             "DERIVED: cumulative grid import, integrated from the "
             "grid-exchange power (35139, negative = import) every fast "
-            "cycle. Counts only while HA runs; lifetime figure starts "
-            "at sensor install, never matches the app's lifetime. "
-            "Restarts persist totals; gaps > 60 s do not accumulate."
+            "cycle; displayed on the slow tier (~10 s). Counts only "
+            "while HA runs; lifetime figure starts at sensor install, "
+            "never matches the app's lifetime. Restarts persist totals; "
+            "gaps > 60 s do not accumulate."
         ),
     ),
     *_meter_power_descriptions(),
