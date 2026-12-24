@@ -8,5 +8,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Yobbo69/goodwe-eha-g20-local/issues",
   "requirements": ["pymodbus>=3.11.2"],
-  "version": "0.5.1"
+  "version": "0.5.2"
 }
