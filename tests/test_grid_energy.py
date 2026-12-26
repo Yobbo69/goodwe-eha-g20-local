@@ -18,6 +18,7 @@ wiring tests use the real monotonic clock with a short sleep.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -29,7 +30,9 @@ from custom_components.goodwe_eha.const import (
 from custom_components.goodwe_eha.coordinator import (
     DATA_KEY_GRID_EXCHANGE,
     DATA_KEY_GRID_EXPORT_TOTAL,
+    DATA_KEY_GRID_EXPORT_TODAY,
     DATA_KEY_GRID_IMPORT_TOTAL,
+    DATA_KEY_GRID_IMPORT_TODAY,
     GoodWeFastCoordinator,
     GoodWeSlowCoordinator,
 )
@@ -276,6 +279,10 @@ class TestTierWiring:
             data = slow.data
             assert data[DATA_KEY_GRID_EXPORT_TOTAL] == pytest.approx(0.1)
             assert data[DATA_KEY_GRID_IMPORT_TOTAL] == 0.0
+            # ticket #49: the daily counters are injected too — same day,
+            # so they mirror the totals here
+            assert data[DATA_KEY_GRID_EXPORT_TODAY] == pytest.approx(0.1)
+            assert data[DATA_KEY_GRID_IMPORT_TODAY] == 0.0
         finally:
             await slow.async_shutdown()
 
@@ -292,6 +299,8 @@ class TestTierWiring:
             await slow.async_config_entry_first_refresh()
             assert DATA_KEY_GRID_EXPORT_TOTAL not in slow.data
             assert DATA_KEY_GRID_IMPORT_TOTAL not in slow.data
+            assert DATA_KEY_GRID_EXPORT_TODAY not in slow.data
+            assert DATA_KEY_GRID_IMPORT_TODAY not in slow.data
         finally:
             await slow.async_shutdown()
 
@@ -384,6 +393,32 @@ class TestPlatformEntities:
         assert export.state == "0.0"
         assert import_.state == "0.0"
 
+    async def test_daily_entities_exist_and_start_at_zero(self, hass, dongle):
+        """Ticket #49: the midnight-reset daily counters exist beside
+        the cumulative totals and start the day at zero."""
+        await setup_entry(hass, dongle)
+        export = hass.states.get("sensor.meter_grid_export_today")
+        import_ = hass.states.get("sensor.meter_grid_import_today")
+        assert export is not None
+        assert import_ is not None
+        assert export.state == "0.0"
+        assert import_.state == "0.0"
+
+    async def test_daily_entities_are_energy_total_increasing(self, hass, dongle):
+        await setup_entry(hass, dongle)
+        for entity_id in (
+            "sensor.meter_grid_export_today",
+            "sensor.meter_grid_import_today",
+        ):
+            attrs = hass.states.get(entity_id).attributes
+            assert attrs["device_class"] == "energy", entity_id
+            assert attrs["unit_of_measurement"] == "kWh", entity_id
+            assert attrs["state_class"] == "total_increasing", entity_id
+            assert "register" not in attrs, entity_id
+            note = attrs["note"].lower()
+            assert "35139" in note, entity_id
+            assert "midnight" in note, entity_id
+
     async def test_retired_entities_are_gone(self, hass, dongle):
         await setup_entry(hass, dongle)
         for entity_id in (
@@ -402,3 +437,129 @@ class TestPlatformEntities:
         assert isinstance(integrator, GridEnergyIntegrator)
         # the store key is entry-scoped
         assert integrator._store.key == grid_energy_store_key(entry.entry_id)
+
+
+# ---------------------------------------------------------------------------
+# Ticket #49: daily (midnight-reset) export/import counters
+# ---------------------------------------------------------------------------
+
+
+TODAY = time.strftime("%Y-%m-%d")  # the host's current local date
+
+
+class TestDailyCounters:
+    async def test_daily_counters_track_the_same_energy_as_totals(self, hass):
+        integ = _integrator(hass)
+        integ.feed(3600, now=T0, today=TODAY)
+        integ.feed(3600, now=T0 + 30, today=TODAY)
+        assert integ.export_today_kwh == pytest.approx(0.03)
+        assert integ.export_kwh == pytest.approx(0.03)
+        assert integ.import_today_kwh == 0.0
+
+    async def test_midnight_resets_daily_counters_only(self, hass):
+        integ = _integrator(hass)
+        integ.feed(3600, now=T0, today="2026-12-25")
+        integ.feed(3600, now=T0 + 30, today="2026-12-25")
+        assert integ.export_today_kwh == pytest.approx(0.03)
+        # the date rolls over: daily counters zero, cumulative keeps going
+        integ.feed(3600, now=T0 + 60, today="2026-12-26")
+        assert integ.export_today_kwh == pytest.approx(0.03)  # new day's first interval
+        assert integ.export_kwh == pytest.approx(0.06)
+        integ.feed(3600, now=T0 + 90, today="2026-12-26")
+        assert integ.export_today_kwh == pytest.approx(0.06)
+        assert integ.export_kwh == pytest.approx(0.09)
+
+    async def test_midnight_reset_splits_the_crossing_interval(self, hass):
+        """The interval that straddles midnight is credited to the NEW
+        day only — the old day's counter is already zeroed, so no energy
+        is double-counted and none is lost from the cumulative side."""
+        integ = _integrator(hass)
+        integ.feed(3600, now=T0, today="2026-12-25")
+        integ.feed(-3600, now=T0 + 30, today="2026-12-26")  # crossing: avg 0 W
+        assert integ.export_today_kwh == 0.0
+        assert integ.import_today_kwh == 0.0
+        integ.feed(-3600, now=T0 + 60, today="2026-12-26")
+        assert integ.import_today_kwh == pytest.approx(3600 * 30 / 3600 / 1000)
+        assert integ.export_kwh == 0.0
+        assert integ.import_kwh == pytest.approx(3600 * 30 / 3600 / 1000)
+
+    async def test_gap_rebaseline_does_not_reset_daily_counters(self, hass):
+        """A gap re-baselines the delta reference; the daily counters
+        keep their accumulated value (the gap window is simply missing)."""
+        integ = _integrator(hass)
+        integ.feed(3600, now=T0, today=TODAY)
+        integ.feed(3600, now=T0 + 30, today=TODAY)
+        # gap measured from the LAST feed: 61 s > the 60 s threshold
+        integ.feed(
+            3600,
+            now=T0 + 30 + GRID_ENERGY_MAX_GAP_SECONDS + 1,
+            today=TODAY,
+        )
+        assert integ.export_today_kwh == pytest.approx(0.03)
+        assert integ.export_kwh == pytest.approx(0.03)
+
+    async def test_daily_kwh_is_wh_over_1000(self, hass):
+        integ = _integrator(hass)
+        integ.feed(3600, now=T0, today=TODAY)
+        integ.feed(3600, now=T0 + 30, today=TODAY)
+        assert integ.export_today_kwh == integ.export_today_wh / 1000.0
+        assert integ.import_today_kwh == integ.import_today_wh / 1000.0
+
+
+class TestDailyPersistence:
+    async def test_same_day_restore_keeps_daily_counters(self, hass):
+        key = grid_energy_store_key("daily-rt")
+        integ = await _restored(hass, key)
+        integ.feed(3600, now=T0, today=TODAY)
+        integ.feed(3600, now=T0 + 30, today=TODAY)
+        await integ.async_save(now=T0 + 30)
+
+        again = GridEnergyIntegrator(hass, key)
+        await again.async_restore()
+        assert again.export_today_kwh == pytest.approx(0.03)
+        assert again.import_today_kwh == 0.0
+        assert again.export_kwh == pytest.approx(0.03)
+
+    async def test_restore_across_midnight_starts_daily_at_zero(self, hass):
+        """A store written yesterday: lifetime totals restore, the daily
+        counters start the new day at zero."""
+        key = grid_energy_store_key("daily-midnight")
+        integ = await _restored(hass, key)
+        integ.feed(3600, now=T0, today="2020-01-01")
+        integ.feed(3600, now=T0 + 30, today="2020-01-01")
+        await integ.async_save(now=T0 + 30)
+
+        again = GridEnergyIntegrator(hass, key)
+        await again.async_restore()
+        assert again.export_kwh == pytest.approx(0.03)
+        assert again.export_today_kwh == 0.0
+        assert again.import_today_kwh == 0.0
+
+    async def test_v1_store_migrates_with_daily_counters_at_zero(
+        self, hass, hass_storage
+    ):
+        """A version-1 store (lifetime only) loads under version 2:
+        lifetime totals restore, daily counters start at zero."""
+        key = grid_energy_store_key("daily-v1")
+        hass_storage[key] = {
+            "version": 1,
+            "data": {"export_wh": 1234.0, "import_wh": 567.0},
+        }
+        integ = GridEnergyIntegrator(hass, key)
+        await integ.async_restore()
+        assert integ.export_kwh == pytest.approx(1.234)
+        assert integ.import_kwh == pytest.approx(0.567)
+        assert integ.export_today_kwh == 0.0
+        assert integ.import_today_kwh == 0.0
+
+    async def test_save_writes_daily_fields_and_the_date(self, hass, hass_storage):
+        key = grid_energy_store_key("daily-shape")
+        integ = await _restored(hass, key)
+        integ.feed(3600, now=T0, today=TODAY)
+        await integ.async_save(now=T0)
+        raw = hass_storage[key]
+        assert raw["version"] == 2
+        data = raw["data"]
+        assert data["export_wh"] == 0.0  # first feed baselines only
+        assert data["export_today_wh"] == 0.0
+        assert data["today"] == TODAY

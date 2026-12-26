@@ -23,7 +23,7 @@ inverter power (`35137`) re-tiered here → slow the same day.
 | Address | Regs | Official type / scale | Device | Entity ID | Observations & notes |
 |---:|---:|---|---|---|---|
 | `35182` | 2 | `S32 W` | Battery | `sensor.battery_power` | Negative = charging, positive = discharging. Observed `-504..-713 W` charging. |
-| `35139` | 2 | `S32 W` | Meter | `sensor.meter_grid_exchange` | **Sign confirmed 2026-12-21 (ticket #2):** positive = export, negative = import (`+6009 W` during ~6 kW export, agreeing with meter total `36025` at `+6027 W`). Earlier observed `-128..+33 W`. **This is the integration source for the derived cumulative grid totals** (`sensor.meter_grid_export_total` / `sensor.meter_grid_import_total`, ticket #33 amended scope). |
+| `35139` | 2 | `S32 W` | Meter | `sensor.meter_grid_exchange` | **Sign confirmed 2026-12-21 (ticket #2):** positive = export, negative = import (`+6009 W` during ~6 kW export, agreeing with meter total `36025` at `+6027 W`). Earlier observed `-128..+33 W`. **This is the integration source for the derived grid totals** (`sensor.meter_grid_export_total` / `sensor.meter_grid_import_total`, ticket #33 amended scope) **and their midnight-reset daily counterparts** (`sensor.meter_grid_export_today` / `sensor.meter_grid_import_today`, ticket #49). |
 | `35301` | 2 | `U32 W` | Inverter | `sensor.inverter_pv_power` | Total PV power. Observed `2435..2446 W`. |
 | `35169` | 2 | `S32 W` | Inverter | `sensor.inverter_house_load` | House load. **RE-TIERED slow → fast 2026-12-24** (owner decision — the 2 s rail exists for values automations act on). See *Inverter — Load Powers* below. |
 
@@ -203,6 +203,8 @@ how often they refresh:
 |---|---|---|
 | `sensor.meter_grid_export_total` | `35139` > 0 | kWh, `total_increasing`; not register-backed (`register` attribute absent). Displayed on the slow tier (~10 s). |
 | `sensor.meter_grid_import_total` | `35139` < 0 | kWh, `total_increasing`; not register-backed. Displayed on the slow tier (~10 s). |
+| `sensor.meter_grid_export_today` | `35139` > 0 | kWh, `total_increasing`; not register-backed. Same integration as the export total, reset at local midnight (ticket #49). |
+| `sensor.meter_grid_import_today` | `35139` < 0 | kWh, `total_increasing`; not register-backed. Same integration as the import total, reset at local midnight (ticket #49). |
 
 Mechanics and honest caveats (baked into the entity notes and unit tests):
 
@@ -221,6 +223,13 @@ Mechanics and honest caveats (baked into the entity notes and unit tests):
   unknown.
 - Sign convention per `35139`: positive = export, negative = import
   (confirmed 2026-12-21).
+- **Daily counters** (ticket #49): the two `*_today` entities integrate
+  the same power but reset at local midnight (the HA host's timezone).
+  The interval that straddles midnight is credited to the new day.
+  They persist with the date they belong to, so a same-day restart
+  restores them and a cross-midnight restart starts at zero. The
+  midnight drop reads as a meter reset to HA's `total_increasing`
+  handling — the standard daily-counter pattern.
 - **Kill criterion:** if the derived totals ever drift from observed
   app behaviour beyond the trapezoidal-rule error, re-derive from
   primary sources — do not patch the accumulator.

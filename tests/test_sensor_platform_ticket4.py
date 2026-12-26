@@ -106,9 +106,10 @@ class TestNewEntityShape:
         # under #33 amended scope + this removal pass) + 9 tickets
         # #39/#40 (energy counters + temperatures less day-sell/day-buy,
         # retired under #33) + 2 ticket #33 amended scope (DERIVED grid
-        # export/import totals; see test_grid_energy.py)
+        # export/import totals; see test_grid_energy.py) + 2 ticket #49
+        # (midnight-reset daily grid counters; see test_grid_energy.py)
         assert len(entry_entities) == (
-            8 + len(ALL_NEW_ENTITY_IDS) + 14 + len(TOU_ENTITY_IDS) + 2 + 23 + 9 + 2
+            8 + len(ALL_NEW_ENTITY_IDS) + 14 + len(TOU_ENTITY_IDS) + 2 + 23 + 9 + 2 + 2
         )
         assert len(set(entry_entities)) == len(entry_entities)
 
@@ -177,6 +178,8 @@ class TestNewEntityValues:
             ("sensor.meter_power_total", "power", "W"),
             ("sensor.meter_grid_export_total", "energy", "kWh"),
             ("sensor.meter_grid_import_total", "energy", "kWh"),
+            ("sensor.meter_grid_export_today", "energy", "kWh"),
+            ("sensor.meter_grid_import_today", "energy", "kWh"),
             ("sensor.meter_voltage_r", "voltage", "V"),
             ("sensor.meter_current_r", "current", "A"),
         ]
@@ -192,7 +195,12 @@ class TestNewEntityValues:
         register-backed totals which withheld state_class).
         """
         await setup_entry(hass, dongle)
-        for entity_id in ("sensor.meter_grid_export_total", "sensor.meter_grid_import_total"):
+        for entity_id in (
+            "sensor.meter_grid_export_total",
+            "sensor.meter_grid_import_total",
+            "sensor.meter_grid_export_today",
+            "sensor.meter_grid_import_today",
+        ):
             attrs = hass.states.get(entity_id).attributes
             assert attrs["device_class"] == "energy", entity_id
             assert attrs["unit_of_measurement"] == "kWh", entity_id
@@ -219,7 +227,12 @@ class TestDerivedGridTotalAttributes:
 
     async def test_derived_grid_totals_document_their_provenance(self, hass, dongle):
         await setup_entry(hass, dongle)
-        for entity_id in ("sensor.meter_grid_export_total", "sensor.meter_grid_import_total"):
+        for entity_id in (
+            "sensor.meter_grid_export_total",
+            "sensor.meter_grid_import_total",
+            "sensor.meter_grid_export_today",
+            "sensor.meter_grid_import_today",
+        ):
             note = hass.states.get(entity_id).attributes["note"].lower()
             assert "derived" in note, entity_id
             assert "35139" in note, entity_id

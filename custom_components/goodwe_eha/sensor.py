@@ -190,7 +190,9 @@ from .coordinator import (
     DATA_KEY_FAST_CHARGE_STOP_SOC,
     DATA_KEY_GRID_EXCHANGE,
     DATA_KEY_GRID_EXPORT_TOTAL,
+    DATA_KEY_GRID_EXPORT_TODAY,
     DATA_KEY_GRID_IMPORT_TOTAL,
+    DATA_KEY_GRID_IMPORT_TODAY,
     DATA_KEY_HOUR_TOTAL,
     DATA_KEY_INVERTER_AIR_TEMPERATURE,
     DATA_KEY_INVERTER_APPARENT_POWER_R,
@@ -1235,6 +1237,48 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
             "while HA runs; lifetime figure starts at sensor install, "
             "never matches the app's lifetime. Restarts persist totals; "
             "gaps > 60 s do not accumulate."
+        ),
+    ),
+    # Ticket #49 (2026-12-26): the same integration as two DAILY
+    # counters that reset at local midnight. The midnight drop reads as
+    # a meter reset to HA's total_increasing handling, which resumes
+    # counting from the new value — the standard daily-counter pattern.
+    GoodWeSensorEntityDescription(
+        key="grid_export_today",
+        translation_key="meter_grid_export_today",
+        tier="slow",
+        role="meter",
+        data_key=DATA_KEY_GRID_EXPORT_TODAY,
+        register=None,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        note=(
+            "DERIVED: grid export since local midnight, integrated from "
+            "the grid-exchange power (35139, positive = export) every "
+            "fast cycle; resets at midnight. Counts only while HA runs; "
+            "energy during HA downtime and gaps > 60 s is missing. "
+            "Same-day restarts persist the counter."
+        ),
+    ),
+    GoodWeSensorEntityDescription(
+        key="grid_import_today",
+        translation_key="meter_grid_import_today",
+        tier="slow",
+        role="meter",
+        data_key=DATA_KEY_GRID_IMPORT_TODAY,
+        register=None,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        note=(
+            "DERIVED: grid import since local midnight, integrated from "
+            "the grid-exchange power (35139, negative = import) every "
+            "fast cycle; resets at midnight. Counts only while HA runs; "
+            "energy during HA downtime and gaps > 60 s is missing. "
+            "Same-day restarts persist the counter."
         ),
     ),
     *_meter_power_descriptions(),

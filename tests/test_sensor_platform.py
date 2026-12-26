@@ -57,6 +57,9 @@ ALL_ENTITY_IDS = [
     # (wrong vs the GoodWe app); derived cumulative totals added.
     "sensor.meter_grid_export_total",
     "sensor.meter_grid_import_total",
+    # Ticket #49 (2026-12-26): midnight-reset daily counterparts.
+    "sensor.meter_grid_export_today",
+    "sensor.meter_grid_import_today",
     # Ticket #36 (T15): expanded read-only telemetry (probe 2026-12-23)
     "sensor.inverter_max_pv_power",
     "sensor.inverter_ac_reactive_power",
