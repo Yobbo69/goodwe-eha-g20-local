@@ -11,7 +11,11 @@ import — a live +6009 W probe during an owner-verified ~6 kW export).
 
 This module integrates that power into two cumulative Wh counters
 (export/import), exposed as ``total_increasing`` kWh sensors on the
-Meter device. Honest caveats (repeated in the entity notes and
+Meter device. Ticket #49 (2026-12-26) added the same integration as
+two DAILY counters (export/import today) that reset at local midnight
+— the crossing interval is credited to the new day, and the daily
+values persist with the date they belong to so a same-day restart
+does not zero them. Honest caveats (repeated in the entity notes and
 docs/registers.md):
 
 * Counts only while HA runs — energy during HA downtime is missing by
@@ -53,6 +57,33 @@ def grid_energy_store_key(entry_id: str) -> str:
     return f"{DOMAIN}_grid_energy_{entry_id}"
 
 
+def _today_str() -> str:
+    """The host's current local date (``YYYY-MM-DD``) — the midnight
+    boundary for the daily counters follows the HA host's timezone."""
+    return time.strftime("%Y-%m-%d", time.localtime())
+
+
+class _GridEnergyStore(Store):
+    """Store with the v1 -> v2 migration (ticket #49).
+
+    v1 held lifetime totals only; v2 adds the daily counters and the
+    date they belong to. A v1 store migrates on load: lifetime totals
+    are kept, the daily counters start the current day at zero.
+    """
+
+    async def _async_migrate_func(
+        self,
+        old_major_version: int,
+        old_minor_version: int,
+        old_data: Any,
+    ) -> dict[str, Any]:
+        data = dict(old_data) if isinstance(old_data, dict) else {}
+        data.setdefault("export_today_wh", 0.0)
+        data.setdefault("import_today_wh", 0.0)
+        data.setdefault("today", None)
+        return data
+
+
 class GridEnergyIntegrator:
     """Trapezoidal integration of grid-exchange power into Wh totals.
 
@@ -64,11 +95,14 @@ class GridEnergyIntegrator:
 
     def __init__(self, hass: HomeAssistant, store_key: str) -> None:
         """Create the integrator; call ``async_restore`` before first feed."""
-        self._store: Store[dict[str, Any]] = Store(
+        self._store: Store[dict[str, Any]] = _GridEnergyStore(
             hass, GRID_ENERGY_STORE_VERSION, store_key
         )
         self.export_wh = 0.0
         self.import_wh = 0.0
+        self.export_today_wh = 0.0
+        self.import_today_wh = 0.0
+        self._today: str | None = None
         self._last_ts: float | None = None
         self._last_watts: int | None = None
         self._last_save_ts: float | None = None
@@ -84,12 +118,24 @@ class GridEnergyIntegrator:
         """Cumulative grid import in kWh."""
         return self.import_wh / 1000.0
 
+    @property
+    def export_today_kwh(self) -> float:
+        """Grid export since local midnight, in kWh."""
+        return self.export_today_wh / 1000.0
+
+    @property
+    def import_today_kwh(self) -> float:
+        """Grid import since local midnight, in kWh."""
+        return self.import_today_wh / 1000.0
+
     async def async_restore(self) -> None:
         """Load persisted totals; re-baseline the delta-time reference.
 
         Never raises: a missing or corrupt store starts from zero. The
         first ``feed`` after a restore only sets the baseline — energy
-        across the restore gap is intentionally not integrated.
+        across the restore gap is intentionally not integrated. The
+        daily counters restore only when the stored date is today; a
+        store written across midnight starts the new day at zero.
         """
         data: dict[str, Any] | None = None
         try:
@@ -99,6 +145,7 @@ class GridEnergyIntegrator:
                 "grid energy: restore load failed; starting from zero",
                 exc_info=True,
             )
+        self._today = _today_str()
         if isinstance(data, dict):
             export = data.get("export_wh")
             import_ = data.get("import_wh")
@@ -117,6 +164,25 @@ class GridEnergyIntegrator:
                     self.export_kwh,
                     self.import_kwh,
                 )
+            if data.get("today") == self._today:
+                export_today = data.get("export_today_wh")
+                import_today = data.get("import_today_wh")
+                if (
+                    isinstance(export_today, (int, float))
+                    and not isinstance(export_today, bool)
+                    and isinstance(import_today, (int, float))
+                    and not isinstance(import_today, bool)
+                    and export_today >= 0.0
+                    and import_today >= 0.0
+                ):
+                    self.export_today_wh = float(export_today)
+                    self.import_today_wh = float(import_today)
+                    _LOGGER.info(
+                        "grid energy: restored %.3f kWh export / %.3f kWh "
+                        "import today",
+                        self.export_today_kwh,
+                        self.import_today_kwh,
+                    )
         self._restored = True
         self._last_ts = None
         self._last_watts = None
@@ -131,17 +197,28 @@ class GridEnergyIntegrator:
         self._last_ts = None
         self._last_watts = None
 
-    def feed(self, watts: int, now: float | None = None) -> None:
+    def feed(self, watts: int, now: float | None = None, today: str | None = None) -> None:
         """Accumulate one grid-exchange sample (W; + export, - import).
 
         ``now`` defaults to ``time.monotonic()``; tests pass explicit
-        timestamps. The first sample and any sample after a gap longer
-        than ``GRID_ENERGY_MAX_GAP_SECONDS`` only re-baseline — never
+        timestamps. ``today`` defaults to the host's current local date
+        (``YYYY-MM-DD``); when it changes, the daily counters reset and
+        the crossing interval is credited to the NEW day. The first
+        sample and any sample after a gap longer than
+        ``GRID_ENERGY_MAX_GAP_SECONDS`` only re-baseline — never
         fabricate energy across them.
         """
         if now is None:
             now = time.monotonic()
+        if today is None:
+            today = _today_str()
         watts = int(watts)
+        if self._today is not None and today != self._today:
+            # Midnight rolled over: the daily counters start the new day
+            # at zero; this interval belongs to the new day.
+            self.export_today_wh = 0.0
+            self.import_today_wh = 0.0
+        self._today = today
         if self._last_ts is None:
             self._last_ts = now
             self._last_watts = watts
@@ -157,8 +234,10 @@ class GridEnergyIntegrator:
         wh = avg_watts * dt / 3600.0
         if wh >= 0.0:
             self.export_wh += wh
+            self.export_today_wh += wh
         else:
             self.import_wh += -wh
+            self.import_today_wh += -wh
         self._last_ts = now
         self._last_watts = watts
 
@@ -189,7 +268,13 @@ class GridEnergyIntegrator:
             now = time.monotonic()
         try:
             await self._store.async_save(
-                {"export_wh": self.export_wh, "import_wh": self.import_wh}
+                {
+                    "export_wh": self.export_wh,
+                    "import_wh": self.import_wh,
+                    "export_today_wh": self.export_today_wh,
+                    "import_today_wh": self.import_today_wh,
+                    "today": self._today,
+                }
             )
             self._last_save_ts = now
         except Exception:

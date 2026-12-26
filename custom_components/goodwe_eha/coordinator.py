@@ -252,6 +252,9 @@ DATA_KEY_GRID_EXCHANGE = "grid_exchange"
 # (grid_energy.py). Not register-backed.
 DATA_KEY_GRID_EXPORT_TOTAL = "grid_export_total"
 DATA_KEY_GRID_IMPORT_TOTAL = "grid_import_total"
+# Ticket #49: the same integration, reset at local midnight.
+DATA_KEY_GRID_EXPORT_TODAY = "grid_export_today"
+DATA_KEY_GRID_IMPORT_TODAY = "grid_import_today"
 DATA_KEY_SOC = "soc"
 DATA_KEY_WORK_MODE = "work_mode"
 
@@ -1050,6 +1053,13 @@ class GoodWeSlowCoordinator(GoodWeTierCoordinator):
         if self._grid_integrator is not None:
             data[DATA_KEY_GRID_EXPORT_TOTAL] = self._grid_integrator.export_kwh
             data[DATA_KEY_GRID_IMPORT_TOTAL] = self._grid_integrator.import_kwh
+            # Ticket #49: the midnight-reset daily counters, same source.
+            data[DATA_KEY_GRID_EXPORT_TODAY] = (
+                self._grid_integrator.export_today_kwh
+            )
+            data[DATA_KEY_GRID_IMPORT_TODAY] = (
+                self._grid_integrator.import_today_kwh
+            )
         return data
 
 

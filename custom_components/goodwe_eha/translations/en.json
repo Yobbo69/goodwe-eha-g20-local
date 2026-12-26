@@ -150,6 +150,12 @@
       "meter_grid_import_total": {
         "name": "Grid Import Total"
       },
+      "meter_grid_export_today": {
+        "name": "Grid Export Today"
+      },
+      "meter_grid_import_today": {
+        "name": "Grid Import Today"
+      },
       "inverter_pv1_voltage": {
         "name": "PV1 Voltage"
       },

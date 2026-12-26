@@ -164,7 +164,8 @@ class TestTicket5EntityShapeTotals:
         # + 9 tickets #39/#40: energy-counter family + temperatures
         # (less day-sell/day-buy, retired under #33).
         # + 2 ticket #33 amended scope: DERIVED grid export/import totals.
+        # + 2 ticket #49: midnight-reset daily grid counters.
         assert len(entry_entities) == (
-            8 + len(ALL_NEW_ENTITY_IDS) + 14 + len(TOU_ENTITY_IDS) + 2 + 23 + 9 + 2
+            8 + len(ALL_NEW_ENTITY_IDS) + 14 + len(TOU_ENTITY_IDS) + 2 + 23 + 9 + 2 + 2
         )
         assert len(set(entry_entities)) == len(entry_entities)

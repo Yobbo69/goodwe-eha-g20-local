@@ -136,7 +136,10 @@ GRID_EXCHANGE_ADDRESS = 35139  # int32 W (observed -128..+33)
 # --- Ticket #33 amended scope: derived grid energy (grid_energy.py) -------
 # Cumulative import/export totals integrate the field-verified 35139
 # above (the official energy registers are dead/wrong on this firmware).
-GRID_ENERGY_STORE_VERSION = 1  # bump on any persisted-shape change
+GRID_ENERGY_STORE_VERSION = 2  # bump on any persisted-shape change
+# v2 (ticket #49): adds the daily (midnight-reset) counters and the
+# date they belong to. v1 stores migrate on load — lifetime totals
+# restore, daily counters start the current day at zero.
 # A feed gap longer than this never accumulates (tier unavailable / HA
 # suspended): re-baseline instead of fabricating energy. Fast cadence is
 # ~2 s, so 60 s = 30 missed cycles — a real outage, not a hiccup.
