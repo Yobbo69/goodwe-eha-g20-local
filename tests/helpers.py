@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntryState
+from pymodbus.exceptions import ModbusIOException
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.goodwe_eha.const import (
@@ -111,7 +112,13 @@ class Dongle:
         for coordinator in self._coordinators:
             await coordinator.async_shutdown()
         for client in self._clients:
-            await client.close()
+            try:
+                await client.close()
+            except ModbusIOException:
+                # The fake injects timeouts/failures; a transaction left
+                # pending when the client closes fires "Unknown response".
+                # That is expected teardown noise, not a test failure.
+                pass
         await self.slave.stop()
         # Let any cancelled background tasks finish so PHACC sees a clean loop.
         await asyncio.sleep(0)

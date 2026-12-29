@@ -28,6 +28,8 @@ test_tou_decode.py::TestTypeByteEncoding):
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -360,17 +362,26 @@ class TestGuardSemantics:
         """A transient FC16 timeout retries once then notifies once."""
         entry = await setup_entry(hass, dongle, enable_control=True)
         _fast_writes(entry)
+        # The silent slave must trip the RESPONSE wait: set the pymodbus
+        # comm_params.timeout (the wrapper's _timeout is ineffective once
+        # the client is built, and timeout_connect is the CONNECT wait).
         entry.runtime_data.client._timeout = 0.05
         if entry.runtime_data.client._client is not None:
+            entry.runtime_data.client._client.comm_params.timeout = 0.05
             entry.runtime_data.client._client.comm_params.timeout_connect = 0.05
         messages, unsub = _attach_notification_capture(hass)
         try:
             dongle.slave.write_mode = "silent"
             with pytest.raises(HomeAssistantError):
-                await hass.services.async_call(
-                    "switch", "turn_on",
-                    {"entity_id": "switch.inverter_tou_group_2_lever"},
-                    blocking=True,
+                # wait_for safety net: if the response timeout ever stops
+                # firing, the test fails fast instead of hanging.
+                await asyncio.wait_for(
+                    hass.services.async_call(
+                        "switch", "turn_on",
+                        {"entity_id": "switch.inverter_tou_group_2_lever"},
+                        blocking=True,
+                    ),
+                    timeout=10,
                 )
             assert len(_writes_to(dongle, G2_TYPE_ADDR)) == 2
             failed = [m for m in messages if "failed twice" in m["message"].lower()]

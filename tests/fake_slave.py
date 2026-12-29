@@ -380,8 +380,14 @@ class FakeGoodWeSlave:
                         # Never answer; the read simply times out.
                         continue
                     if self.mode == "short":
-                        # Valid FC03 header with 0 register bytes.
-                        response = bytes([0x03, 0x00])
+                        # Valid FC03 frame carrying ONE register (byte_count
+                        # = 2). A 0-byte response is degenerate and some
+                        # runners reject it as "no response" (timing race),
+                        # leaving a pending transaction that errors at close;
+                        # a real 1-register frame decodes cleanly everywhere.
+                        # Tests must request >= 2 registers for this to be
+                        # "fewer than requested".
+                        response = bytes([0x03, 0x02, 0x00, 0x00])
                     else:
                         response = self._fc03_response(address, count)
                 else:

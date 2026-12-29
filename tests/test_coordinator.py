@@ -230,8 +230,11 @@ async def test_short_response_raises_modbus_error_and_triggers_fail_safe(dongle,
     client = dongle.client()
     assert await client.connect() is True
     dongle.slave.mode = "short"
-    with pytest.raises(GoodWeModbusError, match="returned 0 registers"):
-        await client.read_holding_registers(SOC_ADDRESS, 1)
+    # Short mode answers with a valid 1-register frame; requesting the
+    # 2-register BMS block makes the count mismatch unambiguous on every
+    # runner (a 0-byte response is degenerate and some runners reject it).
+    with pytest.raises(GoodWeModbusError, match="returned 1 registers"):
+        await client.read_holding_registers(SOC_ADDRESS, 2)
 
     coordinator = dongle.coordinator(hass, client=client)
     for _ in range(MAX_CONSECUTIVE_FAILURES):
