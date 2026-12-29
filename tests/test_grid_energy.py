@@ -18,6 +18,8 @@ wiring tests use the real monotonic clock with a short sleep.
 from __future__ import annotations
 
 import asyncio
+import json
+import pathlib
 import time
 
 import pytest
@@ -419,6 +421,29 @@ class TestPlatformEntities:
             assert "35139" in note, entity_id
             assert "midnight" in note, entity_id
 
+    async def test_daily_strings_exist_in_both_translation_files(self):
+        """The two daily translation keys are present in strings.json
+        AND translations/en.json, with matching names."""
+        root = (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "custom_components"
+            / "goodwe_eha"
+        )
+        names = {}
+        for rel in ("strings.json", "translations/en.json"):
+            data = json.loads((root / rel).read_text(encoding="utf-8"))
+            sensors = data["entity"]["sensor"]
+            for key, expected in (
+                ("meter_grid_export_today", "Grid Export Today"),
+                ("meter_grid_import_today", "Grid Import Today"),
+            ):
+                assert key in sensors, f"{rel}: missing {key}"
+                assert sensors[key]["name"] == expected, f"{rel}: {key}"
+                names.setdefault(key, set()).add(expected)
+        # both files agree on the names
+        for key, seen in names.items():
+            assert len(seen) == 1, f"{key}: name mismatch across files"
+
     async def test_retired_entities_are_gone(self, hass, dongle):
         await setup_entry(hass, dongle)
         for entity_id in (
@@ -469,10 +494,14 @@ class TestDailyCounters:
         assert integ.export_today_kwh == pytest.approx(0.06)
         assert integ.export_kwh == pytest.approx(0.09)
 
-    async def test_midnight_reset_splits_the_crossing_interval(self, hass):
+    async def test_midnight_reset_credits_the_crossing_interval_to_the_new_day(
+        self, hass
+    ):
         """The interval that straddles midnight is credited to the NEW
         day only — the old day's counter is already zeroed, so no energy
-        is double-counted and none is lost from the cumulative side."""
+        is double-counted and none is lost from the cumulative side.
+        (Nothing is SPLIT at midnight: the whole interval since the last
+        feed belongs to the new day.)"""
         integ = _integrator(hass)
         integ.feed(3600, now=T0, today="2026-12-25")
         integ.feed(-3600, now=T0 + 30, today="2026-12-26")  # crossing: avg 0 W
@@ -495,6 +524,20 @@ class TestDailyCounters:
             now=T0 + 30 + GRID_ENERGY_MAX_GAP_SECONDS + 1,
             today=TODAY,
         )
+        assert integ.export_today_kwh == pytest.approx(0.03)
+        assert integ.export_kwh == pytest.approx(0.03)
+
+    async def test_failed_cycle_rebaseline_leaves_daily_counters_intact(
+        self, hass
+    ):
+        """A failed cycle drops the delta reference only — the daily
+        counters keep their value and the next feed baselines onto the
+        failure window instead of integrating across it."""
+        integ = _integrator(hass)
+        integ.feed(3600, now=T0, today=TODAY)
+        integ.feed(3600, now=T0 + 30, today=TODAY)
+        integ.rebaseline()
+        integ.feed(3600, now=T0 + 60, today=TODAY)  # baselines onto the gap
         assert integ.export_today_kwh == pytest.approx(0.03)
         assert integ.export_kwh == pytest.approx(0.03)
 

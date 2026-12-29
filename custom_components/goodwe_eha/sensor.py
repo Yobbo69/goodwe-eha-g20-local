@@ -1257,7 +1257,10 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         note=(
             "DERIVED: grid export since local midnight, integrated from "
             "the grid-exchange power (35139, positive = export) every "
-            "fast cycle; resets at midnight. Counts only while HA runs; "
+            "fast cycle; resets at midnight — HA reads the drop as a "
+            "meter reset and resumes counting from the new value. The "
+            "boundary follows the HA host's local timezone; a timezone "
+            "change moves the reset point. Counts only while HA runs; "
             "energy during HA downtime and gaps > 60 s is missing. "
             "Same-day restarts persist the counter."
         ),
@@ -1276,7 +1279,10 @@ SENSOR_DESCRIPTIONS: tuple[GoodWeSensorEntityDescription, ...] = (
         note=(
             "DERIVED: grid import since local midnight, integrated from "
             "the grid-exchange power (35139, negative = import) every "
-            "fast cycle; resets at midnight. Counts only while HA runs; "
+            "fast cycle; resets at midnight — HA reads the drop as a "
+            "meter reset and resumes counting from the new value. The "
+            "boundary follows the HA host's local timezone; a timezone "
+            "change moves the reset point. Counts only while HA runs; "
             "energy during HA downtime and gaps > 60 s is missing. "
             "Same-day restarts persist the counter."
         ),

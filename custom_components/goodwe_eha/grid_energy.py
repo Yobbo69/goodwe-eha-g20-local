@@ -63,6 +63,15 @@ def _today_str() -> str:
     return time.strftime("%Y-%m-%d", time.localtime())
 
 
+def _valid_nonneg_wh(value: Any) -> bool:
+    """A persisted Wh counter: a real number >= 0, never a bool."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and value >= 0.0
+    )
+
+
 class _GridEnergyStore(Store):
     """Store with the v1 -> v2 migration (ticket #49).
 
@@ -149,14 +158,7 @@ class GridEnergyIntegrator:
         if isinstance(data, dict):
             export = data.get("export_wh")
             import_ = data.get("import_wh")
-            if (
-                isinstance(export, (int, float))
-                and not isinstance(export, bool)
-                and isinstance(import_, (int, float))
-                and not isinstance(import_, bool)
-                and export >= 0.0
-                and import_ >= 0.0
-            ):
+            if _valid_nonneg_wh(export) and _valid_nonneg_wh(import_):
                 self.export_wh = float(export)
                 self.import_wh = float(import_)
                 _LOGGER.info(
@@ -167,13 +169,8 @@ class GridEnergyIntegrator:
             if data.get("today") == self._today:
                 export_today = data.get("export_today_wh")
                 import_today = data.get("import_today_wh")
-                if (
-                    isinstance(export_today, (int, float))
-                    and not isinstance(export_today, bool)
-                    and isinstance(import_today, (int, float))
-                    and not isinstance(import_today, bool)
-                    and export_today >= 0.0
-                    and import_today >= 0.0
+                if _valid_nonneg_wh(export_today) and _valid_nonneg_wh(
+                    import_today
                 ):
                     self.export_today_wh = float(export_today)
                     self.import_today_wh = float(import_today)
